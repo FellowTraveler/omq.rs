@@ -236,6 +236,11 @@ pub(super) fn try_recv_authenticated_message(
     while !budget.exhausted() {
         match receiver.try_recv() {
             Ok(item) => {
+                // Direct inproc producers wait on the shared space signal, while
+                // network drivers wait on the channel's reserved capacity.
+                if let Some(config) = sock.recv.sink_config.get() {
+                    config.notify_space();
+                }
                 let (message, properties) = item.into_parts();
                 let _ = budget.account(message.byte_len());
 
@@ -259,7 +264,10 @@ pub(super) fn try_recv_authenticated_message(
 /// empty, reset the readiness counter. The sink signals every message, so
 /// the counter otherwise stays set and an event loop on the descriptor
 /// spins. A message that lands in between is signaled again.
-fn settle_authenticated_fd<T>(sock: &OmqSocket, receiver: &tokio::sync::mpsc::Receiver<T>) {
+fn settle_authenticated_fd(
+    sock: &OmqSocket,
+    receiver: &omq_tokio::engine::AuthenticatedRecvReceiver,
+) {
     if !receiver.is_empty() {
         return;
     }

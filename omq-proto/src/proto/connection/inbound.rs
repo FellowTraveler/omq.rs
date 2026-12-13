@@ -107,7 +107,11 @@ impl Connection {
     /// A failed decision queues the mechanism `ERROR` and returns an error.
     pub fn complete_authentication(&mut self, result: AuthenticationResult) -> Result<()> {
         let mut cmds = Vec::new();
+        #[cfg(feature = "iroh")]
+        let status = result.status;
         let step = self.mechanism.complete_authentication(result, &mut cmds);
+        #[cfg(feature = "iroh")]
+        let step = step.map_err(|error| self.iroh_authentication_error(status, error));
         self.write_outbound_commands(&cmds)?;
         self.finish_mechanism_step(step?)?;
 
@@ -244,6 +248,8 @@ impl Connection {
 
     fn finish_mechanism_step(&mut self, step: MechanismStep) -> Result<()> {
         if let MechanismStep::Complete { peer_properties } = step {
+            #[cfg(feature = "iroh")]
+            let peer_properties = self.attach_iroh_identity(peer_properties)?;
             let peer_type = peer_properties
                 .socket_type
                 .ok_or_else(|| Error::HandshakeFailed("peer did not declare socket type".into()))?;

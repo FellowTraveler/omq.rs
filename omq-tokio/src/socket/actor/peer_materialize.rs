@@ -19,10 +19,10 @@ mod stream;
 mod wire;
 
 pub(super) use inproc::spawn_inproc_peer;
-pub(super) use recv_bypass::server_routing_id;
+use recv_bypass::attach_recv_bypass;
 #[cfg(feature = "dart")]
 pub(super) use recv_bypass::{FaninProducer, fanin_recv_sink, wrap_routed_sink};
-use recv_bypass::{attach_recv_bypass, can_bypass_actor_recv};
+pub(super) use recv_bypass::{can_bypass_actor_recv, server_routing_id};
 use wire::{
     TransmitProfile, WireCarrier, WireProfile, attach_direct_writer, attach_transmit_slot,
     build_transmit_slot, local_latency_polling, peer_network, prepare_wire_carrier,
@@ -243,7 +243,7 @@ fn prepare_wire_driver(
         stream,
         codec,
         link,
-        peer_driver_config(socket, &peer.endpoint),
+        peer_driver_config(&peer.options, socket.socket_type, &peer.endpoint),
     )
     .with_actor_data_inbox(channels.data)
     .with_actor_control(
@@ -483,6 +483,8 @@ fn build_codec(
         .defer_authentication(true);
 
     let peer_address = match &peer.ident {
+        #[cfg(feature = "iroh")]
+        PeerIdent::Iroh(_) => Some(peer.ident.to_string()),
         PeerIdent::Socket(address) => Some(address.ip().to_string()),
         PeerIdent::Path(path) => Some(path.clone()),
         _ => None,
@@ -490,6 +492,11 @@ fn build_codec(
 
     if let Some(address) = peer_address {
         cfg = cfg.peer_address(address);
+    }
+
+    #[cfg(feature = "iroh")]
+    if let PeerIdent::Iroh(key) = peer.ident {
+        cfg = cfg.iroh_peer(key, options.iroh.authenticator.clone());
     }
 
     if let Some(n) = options.max_message_size {
@@ -518,14 +525,23 @@ fn build_codec(
     }
 }
 
-fn peer_driver_config(socket: &SocketDriver, endpoint: &Endpoint) -> PeerDriverConfig {
+fn peer_driver_config(
+    options: &omq_proto::Options,
+    socket_type: SocketType,
+    endpoint: &Endpoint,
+) -> PeerDriverConfig {
     let config = PeerDriverConfig {
-        handshake_timeout: socket.options.handshake_timeout,
-        heartbeat_interval: socket.options.heartbeat_interval,
-        heartbeat_timeout: socket.options.heartbeat_timeout,
-        heartbeat_ttl: socket.options.heartbeat_ttl,
-        large_message_threshold: socket.options.large_message_threshold.unwrap_or(0),
-        recv_rate_limit: socket.options.recv_rate_limit,
+        probe_router: options.probe_router
+            && matches!(
+                socket_type,
+                SocketType::Req | SocketType::Dealer | SocketType::Router
+            ),
+        handshake_timeout: options.handshake_timeout,
+        heartbeat_interval: options.heartbeat_interval,
+        heartbeat_timeout: options.heartbeat_timeout,
+        heartbeat_ttl: options.heartbeat_ttl,
+        large_message_threshold: options.large_message_threshold.unwrap_or(0),
+        recv_rate_limit: options.recv_rate_limit,
     };
 
     // QUIC maps heartbeat options onto its liveness stream. A second ZMTP
@@ -667,3 +683,11 @@ fn spawn_wire_task(
 
 #[cfg(test)]
 mod tests;
+
+fn probes_router(socket: &SocketDriver) -> bool {
+    socket.options.probe_router
+        && matches!(
+            socket.socket_type,
+            SocketType::Req | SocketType::Dealer | SocketType::Router
+        )
+}

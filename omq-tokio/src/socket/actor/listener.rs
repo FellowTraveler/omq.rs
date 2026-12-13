@@ -42,7 +42,12 @@ impl ListenerTask {
                             return;
                         }
                     }
-                    Err(_) => {
+                    Err(error) => {
+                        self.monitor.publish(MonitorEvent::AcceptFailed {
+                            endpoint: self.endpoint.clone(),
+                            peer_ident: None,
+                            failure: (&error).into(),
+                        });
                         // Raw accept errors (EMFILE etc.) must not spin.
                         tokio::select! {
                             biased;

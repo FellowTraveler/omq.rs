@@ -20,6 +20,9 @@ use crate::proto::PeerProperties;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PeerIdent {
+    /// Cryptographically authenticated Iroh node public key.
+    #[cfg(feature = "iroh")]
+    Iroh([u8; 32]),
     /// IP peer socket address, including TCP, QUIC, and DART.
     Socket(SocketAddr),
     /// IPC peer path.
@@ -31,6 +34,10 @@ pub enum PeerIdent {
 impl fmt::Display for PeerIdent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(feature = "iroh")]
+            Self::Iroh(key) => {
+                f.write_str(&crate::proto::z85::encode(key).map_err(|_| fmt::Error)?)
+            }
             Self::Socket(a) => write!(f, "{a}"),
             Self::Path(p) => write!(f, "{p}"),
             Self::Inproc(n) => write!(f, "inproc://{n}"),
@@ -42,6 +49,27 @@ impl fmt::Display for PeerIdent {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum MonitorEvent {
+    /// A transport listener could not bind its requested endpoint.
+    BindFailed {
+        /// Requested endpoint, with the local key resolved for Iroh wildcards.
+        endpoint: Endpoint,
+        /// Owned error snapshot, independent of the bind call's returned error.
+        failure: MonitorFailure,
+    },
+    /// An incoming transport could not be accepted or admitted for setup.
+    AcceptFailed {
+        /// Listening endpoint.
+        endpoint: Endpoint,
+        /// Remote identity if transport authentication already completed.
+        peer_ident: Option<PeerIdent>,
+        /// Error details from the accept or setup operation.
+        failure: MonitorFailure,
+    },
+    /// A bound transport endpoint has closed, including explicit unbind.
+    EndpointClosed {
+        /// Canonical endpoint that closed.
+        endpoint: Endpoint,
+    },
     /// Bind succeeded and the listener is active.
     Listening {
         /// Bound endpoint.
@@ -81,6 +109,17 @@ pub enum MonitorEvent {
         endpoint: Endpoint,
         /// Transport-level peer identity.
         peer_ident: PeerIdent,
+        /// Human-readable failure reason.
+        reason: String,
+    },
+    /// Local authentication rejected a connection before it became ready.
+    HandshakeFailedAuth {
+        /// Endpoint for this peer.
+        endpoint: Endpoint,
+        /// Transport-level peer identity.
+        peer_ident: PeerIdent,
+        /// Authentication service status, retained separately from its reason.
+        status: crate::AuthenticationStatus,
         /// Human-readable failure reason.
         reason: String,
     },
@@ -169,6 +208,36 @@ pub enum MonitorEvent {
     Closed,
 }
 
+/// Cloneable transport error details for monitor subscribers.
+#[derive(Debug, Clone)]
+pub struct MonitorFailure {
+    /// Portable error category, including errors synthesized by a transport.
+    pub kind: std::io::ErrorKind,
+    /// Original operating-system error number when one exists.
+    pub os_error: Option<i32>,
+    /// Human-readable error description.
+    pub message: String,
+}
+
+impl From<&crate::Error> for MonitorFailure {
+    fn from(error: &crate::Error) -> Self {
+        let (kind, os_error) = match error {
+            crate::Error::Io(error) => (error.kind(), error.raw_os_error()),
+            crate::Error::Config(_) | crate::Error::InvalidEndpoint(_) => {
+                (std::io::ErrorKind::InvalidInput, None)
+            }
+            crate::Error::Timeout => (std::io::ErrorKind::TimedOut, None),
+            crate::Error::WouldBlock => (std::io::ErrorKind::WouldBlock, None),
+            _ => (std::io::ErrorKind::Other, None),
+        };
+        Self {
+            kind,
+            os_error,
+            message: error.to_string(),
+        }
+    }
+}
+
 /// The peer-sent commands surfaced via [`MonitorEvent::PeerCommand`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -230,6 +299,13 @@ pub enum DisconnectReason {
     Error(String),
     /// The peer sent a fatal ERROR during the security handshake.
     HandshakeRefused(Arc<HandshakeRefusal>),
+    /// Local authentication refused the connection.
+    AuthenticationFailed {
+        /// Authentication service result.
+        status: crate::AuthenticationStatus,
+        /// Human-readable failure reason.
+        reason: String,
+    },
     /// A new connection claimed the same routing identity.
     Handover,
 }

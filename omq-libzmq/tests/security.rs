@@ -159,6 +159,16 @@ fn recv_multipart(sock: *mut c_void) -> Vec<Vec<u8>> {
     }
 }
 
+fn send_before_rejection(socket: *mut c_void, body: &[u8]) {
+    // Rejection can retire the pre-ready pipe before the first send is admitted.
+    let sent = zmq_send(socket, body.as_ptr().cast(), body.len(), 0);
+    if sent == -1 {
+        assert_eq!(omq_zmq::zmq_errno(), libc::EAGAIN);
+    } else {
+        assert_eq!(usize::try_from(sent).unwrap(), body.len());
+    }
+}
+
 fn send_multipart(sock: *mut c_void, parts: &[&[u8]]) {
     for (index, part) in parts.iter().enumerate() {
         let flags = if index + 1 == parts.len() {
@@ -885,7 +895,7 @@ fn malformed_zap_router_reply_fails_authentication_closed() {
     set_bytes(push, ZMQ_PLAIN_PASSWORD, b"secret");
     helpers::set_timeouts(push, 300);
     assert_eq!(zmq_connect(push, addr.as_ptr()), 0);
-    assert_eq!(zmq_send(push, b"blocked".as_ptr().cast(), 7, 0), 7);
+    send_before_rejection(push, b"blocked");
 
     zap.join().unwrap();
     let mut buf = [0; 16];
@@ -1611,3 +1621,7 @@ fn plain_zap_rep_keeps_queued_request_routes_and_properties_together() {
     assert_eq!(zmq_close(rep), 0);
     assert_eq!(zmq_ctx_term(ctx), 0);
 }
+
+#[cfg(feature = "iroh")]
+#[path = "security/iroh.rs"]
+mod iroh;

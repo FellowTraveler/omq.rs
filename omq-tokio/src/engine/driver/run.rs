@@ -346,16 +346,22 @@ where
         let mut completion = std::mem::take(&mut self.completion);
         let result = self.run_inner_body(&mut completion).await;
 
-        let reason = result
-            .as_ref()
-            .err()
-            .map_or(DisconnectReason::PeerClosed, |error| {
-                if let Error::HandshakeRefused(refusal) = error {
-                    DisconnectReason::HandshakeRefused(refusal.clone())
-                } else {
-                    DisconnectReason::Error(close_error_reason(error))
-                }
-            });
+        let reason =
+            result
+                .as_ref()
+                .err()
+                .map_or(DisconnectReason::PeerClosed, |error| match error {
+                    Error::HandshakeRefused(refusal) => {
+                        DisconnectReason::HandshakeRefused(refusal.clone())
+                    }
+                    Error::AuthenticationFailed { status, reason } => {
+                        DisconnectReason::AuthenticationFailed {
+                            status: *status,
+                            reason: reason.clone(),
+                        }
+                    }
+                    error => DisconnectReason::Error(close_error_reason(error)),
+                });
 
         if completion.complete(reason).is_err() {
             let error = result.as_ref().err().map(close_error_reason);
@@ -407,7 +413,7 @@ where
             return Ok(());
         }
 
-        session.start_data_plane();
+        session.start_data_plane()?;
         let mut io = PacedIo::new(reader, writer, &network);
 
         if session.output.encoding.adapts_level() {
@@ -554,11 +560,16 @@ impl<'c> Session<'c> {
         )
     }
 
-    fn start_data_plane(&mut self) {
+    fn start_data_plane(&mut self) -> Result<()> {
+        if self.config.probe_router {
+            self.connection
+                .send_message(&Message::single(bytes::Bytes::new()))?;
+        }
         // Setup writes only codec output; data framing starts here.
         debug_assert!(self.output.frames.is_empty());
         enable_transmit_slot_after_handshake(self.transmit_slot.as_deref(), &self.connection);
         self.heartbeat.activate(&self.connection);
+        Ok(())
     }
 
     /// Run turns until the connection closes. A turn services control,

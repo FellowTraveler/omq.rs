@@ -60,6 +60,11 @@ pub extern "C" fn zmq_setsockopt(
 }
 
 fn set_option(sock_arc: &Arc<OmqSocket>, option: c_int, optval: OptIn) -> Result<(), c_int> {
+    #[cfg(feature = "iroh")]
+    if super::iroh::set(sock_arc, option, optval)? {
+        return Ok(());
+    }
+
     #[cfg(feature = "quic")]
     if quic::set(sock_arc, option, optval)? {
         return Ok(());
@@ -451,6 +456,13 @@ fn set_routing_option(
         ZMQ_ROUTER_MANDATORY => {
             let v = optval.i32()?;
             overlay(sock_arc)?.router_mandatory = v != 0;
+        }
+        ZMQ_ROUTER_HANDOVER => {
+            let v = optval.i32()?;
+            if !matches!(v, 0 | 1) {
+                return Err(libc::EINVAL);
+            }
+            overlay(sock_arc)?.router_handover = v != 0;
         }
         ZMQ_PROBE_ROUTER => {
             let v = optval.i32()?;

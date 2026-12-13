@@ -839,8 +839,9 @@ fn restarting_a_multipart_after_eagain_sends_it_once() {
     zmq_ctx_term(ctx);
 }
 
-/// One message carries an inline, a small heap, and a shared large frame;
-/// `zmq_msg_recv` stores each in its own representation.
+/// Receive small and large frames with their multipart boundaries intact.
+/// Iroh-enabled sockets retain peer properties in shared receive storage even
+/// for TCP, since an Iroh endpoint can be added after materialization.
 #[test]
 fn msg_recv_stores_inline_small_and_large_frames_of_one_message() {
     let ctx = zmq_ctx_new();
@@ -870,7 +871,7 @@ fn msg_recv_stores_inline_small_and_large_frames_of_one_message() {
         assert_eq!(zmq_msg_more(m.0.as_ptr().cast()), i32::from(!last));
         assert_eq!(
             zmq_msg_get(m.0.as_ptr().cast(), ZMQ_SHARED),
-            i32::from(last)
+            i32::from(last || cfg!(feature = "iroh"))
         );
         let data = zmq_msg_data(m.0.as_mut_ptr().cast());
         // SAFETY: the live message holds `rc` payload bytes.

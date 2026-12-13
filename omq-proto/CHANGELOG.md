@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional Iroh endpoint syntax, identity, configuration and authenticated peer metadata.
+- Explicit ROUTER handover policy and routing probe configuration.
+- Structured authentication failure status in errors and monitor events.
+
 ## [0.46.0] - 2026-12-13
 
 ### Breaking

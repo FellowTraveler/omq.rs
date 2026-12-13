@@ -66,8 +66,10 @@ threshold before first bind/connect; `-1` restores the 4 KiB native default.
 message and the prefixes or groups one peer may hold; `-1` removes the limit.
 Set them before first bind/connect; later changes fail with `EBUSY`.
 
-`ZMQ_RECONNECT_STOP` is stored and returned. Only the connection-refused bit is
-currently wired into backend behavior.
+`ZMQ_RECONNECT_STOP` supports the connection-refused and handshake-failed bits.
+The handshake-failed bit also stops retries after a ZMTP greeting timeout.
+Explicit `zmq_disconnect()` cancels pending retries regardless of the
+after-disconnect bit; a later `zmq_connect()` starts a new connection attempt.
 
 `ZMQ_THREAD_SAFE` returns 0. Match libzmq discipline: one application thread per
 socket.
@@ -126,3 +128,55 @@ The async message encoding is an OMQ-specific length-table format. Its routed
 form also carries a SERVER routing ID. Bindings must use these functions only
 when linked against `omq-libzmq`; they must not assume they exist in upstream
 `libzmq`.
+
+## Iroh options
+
+The optional `iroh` Cargo feature enables `iroh://<Z85 public key>/<service>`.
+Without it, Iroh endpoint operations fail with `EPROTONOSUPPORT`.
+`ZMQ_BUILD_DRAFT_API` exposes these experimental header constants; numbers
+1100 through 1109 are local to this implementation and are not upstream
+libzmq option assignments.
+
+| Option | Value | Scope |
+|---|---|---|
+| `ZMQ_IROH_SECRETKEY` | 32-byte seed or 40-character Z85, optionally NUL terminated | Socket |
+| `ZMQ_IROH_PUBLICKEY` | Derived key: 32 bytes, or 41-byte NUL-terminated Z85 | Socket, read only |
+| `ZMQ_IROH_DISCOVERY` | Bitmask: DNS/Pkarr 1, mDNS 2, DHT 4; default 7 | Context default and socket |
+| `ZMQ_IROH_RELAY_MODE` | Disabled 0, default relays 1, custom relay 2 | Context default and socket |
+| `ZMQ_IROH_RELAY_URL` | HTTP(S) URL for the local node's custom relay | Context string default and socket |
+| `ZMQ_IROH_CONNECT_ADDR` | Numeric IPv4 or bracketed IPv6 address and port | Socket |
+| `ZMQ_IROH_CONNECT_RELAY` | HTTP(S) URL hint for an outgoing peer | Context string default and socket |
+| `ZMQ_IROH_RANDOM_ROUTING_ID` | Generate a five-byte routing identity; default 0 | Context default and socket |
+| `ZMQ_IROH_HANDOVER` | Permit a second node with the same key and different network settings; default 0 | Context default and socket |
+| `ZMQ_IROH_TRACING` | Enable process-wide tracing once; uses `IROH_C_LOG` | Context only |
+
+Context string defaults use `zmq_ctx_set_ext` and `zmq_ctx_get_ext`. Defaults
+are copied when a socket is created. Iroh settings are captured separately
+by each bind/connect operation, including operations on an already active
+socket. A nonzero secret seed is required; setting an all-zero seed clears it.
+Key getters require exactly 32 bytes or at least 41 bytes of buffer capacity.
+
+Iroh maps `ZMQ_SNDBUF` and `ZMQ_RCVBUF` to per-session QUIC send and receive
+windows, without changing the shared node's UDP socket buffers. Outbound TLS
+advertises the receive limit; inbound sessions receive credit after ALPN selects
+the service's settings. Same-node sessions use bounded directional byte pipes. Message-count
+limits remain controlled by `ZMQ_SNDHWM` and `ZMQ_RCVHWM`.
+
+Bind with `iroh://*/service`, then read `ZMQ_LAST_ENDPOINT` for the canonical
+public-key address. Connecting requires a concrete public key. An empty or
+omitted service becomes `default`. The service suffix is literal UTF-8,
+limited to 248 bytes, with no wildcard. URL escaping is not interpreted.
+
+Inbound sessions consult the context's ZAP handler even with an empty domain.
+Requests use mechanism `IROH`, the verified peer key as the 32-byte credential,
+and its Z85 representation as the address. Without a handler, sessions are
+allowed unless `ZMQ_ZAP_ENFORCE_DOMAIN` is enabled. Every received frame exposes
+`Peer-Address` and `User-Id`; a successful ZAP response can add metadata.
+PLAIN/CURVE configuration does not change Iroh's TLS authentication or its
+NULL ZMTP wire mechanism, and setting an Iroh key does not change
+`ZMQ_MECHANISM` for other transports on that socket.
+
+`ZMQ_ROUTER_HANDOVER` defaults to 0 (reject a duplicate live routing identity).
+Setting it to 1 permits replacement after authentication; routing IDs are not
+credentials. `ZMQ_PROBE_ROUTER` sends an empty message before application data
+on each admitted REQ, DEALER, or ROUTER connection.

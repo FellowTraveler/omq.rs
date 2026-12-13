@@ -139,7 +139,7 @@ fn configure_zap_authentication(
             | MechanismOverlay::CurveServer { .. }
     );
 
-    if zap_enforce && zap_domain.is_empty() && server_mechanism {
+    if !cfg!(feature = "iroh") && zap_enforce && zap_domain.is_empty() && server_mechanism {
         return Err(libc::EINVAL);
     }
 
@@ -156,6 +156,12 @@ fn configure_zap_authentication(
     }
 
     if zap_domain.is_empty() {
+        #[cfg(feature = "iroh")]
+        if opts.iroh.public_key().is_ok() {
+            // Iroh authenticates through its bind snapshot. A later ordinary
+            // endpoint still checks the configured PLAIN/ZAP domain.
+            return Ok(false);
+        }
         return Err(libc::EINVAL);
     }
 
@@ -245,7 +251,7 @@ pub(crate) fn ensure_materialized(sock: &Arc<OmqSocket>) -> Result<(), c_int> {
     };
 
     let needs_zap = configure_zap_authentication(sock, &mut opts, zap)?;
-    opts.validate().map_err(|_| libc::EINVAL)?;
+    opts.validate_socket().map_err(|_| libc::EINVAL)?;
 
     // CAS guarantees exactly one thread wins the materialization race.
     if sock
@@ -279,7 +285,13 @@ pub(crate) fn ensure_materialized(sock: &Arc<OmqSocket>) -> Result<(), c_int> {
     let recv_space = Arc::new(StateSignal::new());
     let _ = sock.recv.space.set(recv_space.clone());
 
-    let recv_sink_cfg = build_recv_sink(sock, cap, needs_zap, fast_prod, recv_space.clone());
+    let recv_sink_cfg = build_recv_sink(
+        sock,
+        cap,
+        needs_zap || cfg!(feature = "iroh"),
+        fast_prod,
+        recv_space.clone(),
+    );
     let _ = sock.recv.sink_config.set(recv_sink_cfg.clone());
 
     // Enter the tokio runtime context so that Socket::new (which calls
@@ -296,10 +308,10 @@ pub(crate) fn ensure_materialized(sock: &Arc<OmqSocket>) -> Result<(), c_int> {
     Ok(())
 }
 
-/// Build the direct receive sink. ZAP-authenticated sockets use a shared
-/// MPSC queue so every peer's authentication properties stay attached to
-/// its messages; the normal hot path retains the SPSC yring.
-fn build_recv_sink(
+/// Build the direct receive sink. Metadata-capable sockets use bounded peer
+/// queues drained fairly, retaining authentication properties on each message.
+/// Other sockets use the SPSC yring.
+pub(super) fn build_recv_sink(
     sock: &Arc<OmqSocket>,
     cap: usize,
     needs_zap: bool,

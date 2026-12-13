@@ -105,3 +105,32 @@ fn atomic_counter_lifecycle() {
     assert_eq!(zmq_atomic_counter_dec(std::ptr::null_mut()), 0);
     assert_eq!(zmq_atomic_counter_value(std::ptr::null_mut()), 0);
 }
+
+#[test]
+fn iroh_capability_matches_the_build_feature() {
+    assert_eq!(zmq_has(c"iroh".as_ptr()), i32::from(cfg!(feature = "iroh")));
+}
+
+#[cfg(not(feature = "iroh"))]
+#[test]
+fn disabled_iroh_rejects_every_endpoint_operation_without_materializing_a_socket() {
+    use omq_zmq::{
+        zmq_bind, zmq_close, zmq_connect, zmq_ctx_new, zmq_ctx_term, zmq_disconnect, zmq_errno,
+        zmq_socket, zmq_unbind,
+    };
+    let context = zmq_ctx_new();
+    let socket = zmq_socket(context, 0);
+    assert!(!socket.is_null());
+    #[cfg(unix)]
+    let unsupported = libc::EPROTONOSUPPORT;
+    #[cfg(windows)]
+    let unsupported = 156_384_714;
+    for endpoint in [c"iroh://*/service", c"IROH://unsupported"] {
+        for operation in [zmq_bind, zmq_connect, zmq_unbind, zmq_disconnect] {
+            assert_eq!(operation(socket, endpoint.as_ptr()), -1);
+            assert_eq!(zmq_errno(), unsupported);
+        }
+    }
+    assert_eq!(zmq_close(socket), 0);
+    assert_eq!(zmq_ctx_term(context), 0);
+}

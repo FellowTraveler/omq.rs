@@ -25,6 +25,10 @@ pub(super) struct FirstAttempt {
 }
 
 pub(super) struct DialTask {
+    #[cfg(feature = "iroh")]
+    pub(super) iroh_registry: Arc<crate::transport::iroh::Registry>,
+    #[cfg(feature = "iroh")]
+    pub(super) iroh_node: tokio::sync::OnceCell<Arc<crate::transport::iroh::Node>>,
     pub(super) endpoint: Endpoint,
     pub(super) options: Arc<Options>,
     pub(super) route_id: u64,
@@ -47,6 +51,7 @@ impl DialTask {
         let retry = DialRetry {
             policy: self.options.reconnect,
             stop_conn_refused: self.options.reconnect_stop_conn_refused,
+            stop_handshake_failed: self.options.reconnect_stop_handshake_failed,
             attempt: self.failed_attempts.load(Ordering::Relaxed),
         };
 
@@ -67,7 +72,11 @@ impl DialTask {
 
         match result {
             Ok(()) | Err(Canceled::Token) => {}
-            Err(Canceled::PolicyDisabled | Canceled::StoppedConnRefused) => {
+            Err(
+                Canceled::PolicyDisabled
+                | Canceled::StoppedConnRefused
+                | Canceled::StoppedHandshakeFailed,
+            ) => {
                 tokio::select! {
                     biased;
                     () = self.cancel.cancelled() => {}
@@ -80,6 +89,16 @@ impl DialTask {
     }
 
     async fn attempt(&self, first: FirstAttempt) -> Result<()> {
+        #[cfg(feature = "iroh")]
+        let iroh_node = if matches!(self.endpoint, Endpoint::Iroh(_)) {
+            Some(
+                self.iroh_node
+                    .get_or_try_init(|| async { self.iroh_registry.acquire(&self.options.iroh) })
+                    .await?,
+            )
+        } else {
+            None
+        };
         // Fix the absolute deadline once so carriers can enforce it after
         // their transport handshake completes.
         let deadline = self.setup.deadline(first.deadline)?;
@@ -92,8 +111,10 @@ impl DialTask {
                     &self.endpoint,
                     &self.inproc,
                     first.settle,
-                    #[cfg(any(feature = "ws", feature = "quic"))]
+                    #[cfg(any(feature = "ws", feature = "quic", feature = "iroh"))]
                     crate::socket::dispatch::CarrierConnect {
+                        #[cfg(feature = "iroh")]
+                        iroh_node,
                         options: &self.options,
                         deadline,
                         #[cfg(feature = "quic")]

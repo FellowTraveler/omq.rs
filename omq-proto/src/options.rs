@@ -12,6 +12,10 @@ mod buffers;
 mod compression;
 mod connection;
 mod ip_allowlist;
+#[cfg(feature = "iroh")]
+mod iroh;
+#[cfg(feature = "iroh")]
+pub use iroh::{IrohOptions, IrohRelayMode};
 mod queue;
 mod receive;
 #[cfg(any(feature = "plain", feature = "curve"))]
@@ -72,6 +76,18 @@ pub const DEFAULT_MONITOR_CAPACITY: usize = 256;
 /// Largest message queue allocated for one HWM. Queues preallocate their
 /// capacity, so larger HWM values behave as this limit.
 pub const MAX_QUEUE_CAPACITY: usize = 1 << 20;
+
+/// Policy for a new ROUTER connection claiming a live routing identity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RouterHandover {
+    /// Keep the existing connection and reject the duplicate.
+    Reject,
+    /// Replace only when both connections have the same authenticated principal.
+    #[default]
+    SamePrincipal,
+    /// Replace the existing connection after normal authentication succeeds.
+    Replace,
+}
 
 /// Per-socket configuration.
 ///
@@ -322,6 +338,12 @@ pub struct Options {
     /// full destination queues silently drop complete messages.
     pub router_mandatory: bool,
 
+    /// Duplicate identity admission. Native OMQ defaults to `SamePrincipal`.
+    pub router_handover: RouterHandover,
+
+    /// REQ, DEALER, ROUTER: send an empty message when a connection becomes ready.
+    pub probe_router: bool,
+
     /// Behavior when the socket's send HWM is reached.
     ///
     /// Fan-out sockets (`PUB`, `XPUB`, `RADIO`) are always lossy on mute:
@@ -483,6 +505,8 @@ pub struct Options {
 
     /// Stop reconnecting on `ECONNREFUSED` (`ZMQ_RECONNECT_STOP`).
     pub reconnect_stop_conn_refused: bool,
+    /// Stop reconnecting if transport or ZMTP setup fails before READY.
+    pub reconnect_stop_handshake_failed: bool,
 
     /// Monitor event queue capacity, shared by all monitors of this socket.
     /// Default 256. A monitor that falls further behind observes `Lagged`
@@ -517,6 +541,10 @@ pub struct Options {
     /// `quic` feature.
     #[cfg(feature = "quic")]
     pub quic: QuicOptions,
+
+    /// Iroh identity, discovery and relay settings, captured per endpoint.
+    #[cfg(feature = "iroh")]
+    pub iroh: IrohOptions,
 
     /// Bounded datagram transport settings. Requires the `dart` feature.
     #[cfg(feature = "dart")]
@@ -559,6 +587,8 @@ impl Default for Options {
             shm_max_memory: Some(DEFAULT_SHM_MAX_MEMORY),
             conflate: false,
             router_mandatory: false,
+            router_handover: RouterHandover::default(),
+            probe_router: false,
             on_mute: OnMute::Block,
             tcp_keepalive: KeepAlive::default(),
             tcp_user_timeout: None,
@@ -581,11 +611,14 @@ impl Default for Options {
             xpub_verbose: false,
             xpub_verboser: false,
             reconnect_stop_conn_refused: false,
+            reconnect_stop_handshake_failed: false,
             monitor_capacity: DEFAULT_MONITOR_CAPACITY,
             subscription_admission: None,
             max_peer_subscriptions: Some(DEFAULT_MAX_PEER_SUBSCRIPTIONS),
             #[cfg(feature = "quic")]
             quic: QuicOptions::default(),
+            #[cfg(feature = "iroh")]
+            iroh: IrohOptions::default(),
             #[cfg(feature = "dart")]
             dart: DartOptions::default(),
             #[cfg(feature = "ws")]

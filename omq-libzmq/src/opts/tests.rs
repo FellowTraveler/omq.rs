@@ -278,5 +278,5 @@ fn fixed_option_lists_are_disjoint() {
         assert!(is_ignored_on_set(*code));
     }
 
-    assert_eq!(seen.len(), 61);
+    assert_eq!(seen.len(), 60);
 }

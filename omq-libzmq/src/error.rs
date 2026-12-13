@@ -143,6 +143,8 @@ pub(crate) fn map_io_err(e: &std::io::Error) -> c_int {
 
     match e.kind() {
         std::io::ErrorKind::AddrInUse => EADDRINUSE,
+        std::io::ErrorKind::AddrNotAvailable => EADDRNOTAVAIL,
+        std::io::ErrorKind::NotFound => libc::ENOENT,
         std::io::ErrorKind::ConnectionRefused => ECONNREFUSED,
         std::io::ErrorKind::TimedOut => libc::ETIMEDOUT,
         std::io::ErrorKind::WouldBlock => libc::EAGAIN,
@@ -160,6 +162,7 @@ pub(crate) fn map_omq_err(e: &omq_tokio::error::Error) -> c_int {
         | Error::HandshakeFailed(_)
         | Error::HandshakeRefused(_)
         | Error::Protocol(_) => EPROTONOSUPPORT,
+        Error::AuthenticationFailed { .. } => libc::EACCES,
         Error::Unroutable => libc::EHOSTUNREACH,
         Error::MessageTooLarge { .. } => EMSGSIZE,
         Error::Io(io_e) => map_io_err(io_e),

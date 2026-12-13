@@ -157,7 +157,11 @@ fn spawn_inproc_driver(
             recv_direct,
             socket_close_state: socket.link.recv_tx.clone(),
         },
-        send: SendRoutes::new(ends.outbound, ends.send_pipe_rx),
+        send: SendRoutes::new(
+            ends.outbound,
+            ends.send_pipe_rx,
+            super::probes_router(socket),
+        ),
         outside: RelayOutside {
             peer_control: socket.mail.peer_control_tx.clone(),
             peer_props,
@@ -214,7 +218,9 @@ fn inproc_send_path(
     // and this socket's send strategy support it. The connect-side pipe,
     // if any, becomes that route's backlog.
     let outbound = outbound.filter(|_| {
-        !socket.options.conflate && socket.routing.send_strategy.supports_inproc_direct()
+        !socket.options.conflate
+            && !super::probes_router(socket)
+            && socket.routing.send_strategy.supports_inproc_direct()
     });
 
     if let Some(port) = outbound {
@@ -292,9 +298,16 @@ fn take_inproc_recv_sink(socket: &SocketDriver, peer_id: u64) -> Option<RecvSink
         return None;
     }
 
-    socket
+    let mut sink = socket
         .resources
         .recv_sink_config
         .as_ref()
-        .and_then(|cfg| cfg.take_sink_for_peer(peer_id))
+        .and_then(|cfg| cfg.take_sink_for_peer(peer_id))?;
+    // Inproc has no transport authentication. Initialize its metadata before
+    // publishing the direct port so mixed-transport C sockets can retain the
+    // caller-thread delivery path without inventing authenticated properties.
+    sink.set_peer_properties(Arc::new(
+        omq_proto::proto::command::PeerProperties::default(),
+    ));
+    Some(sink)
 }

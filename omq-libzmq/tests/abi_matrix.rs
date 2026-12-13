@@ -433,6 +433,48 @@ const FUNCTION_MATRIX: &[FunctionEntry] = &[
 ];
 
 const SOCKET_OPTION_MATRIX: &[SocketOptionEntry] = &[
+    // Experimental Iroh options require the optional iroh build feature.
+    opt(
+        "ZMQ_IROH_SECRETKEY",
+        SetStatus::RoundTrip,
+        GetStatus::RoundTrip,
+    ),
+    opt(
+        "ZMQ_IROH_DISCOVERY",
+        SetStatus::RoundTrip,
+        GetStatus::RoundTrip,
+    ),
+    opt(
+        "ZMQ_IROH_RELAY_MODE",
+        SetStatus::RoundTrip,
+        GetStatus::RoundTrip,
+    ),
+    opt(
+        "ZMQ_IROH_RELAY_URL",
+        SetStatus::RoundTrip,
+        GetStatus::RoundTrip,
+    ),
+    opt(
+        "ZMQ_IROH_CONNECT_ADDR",
+        SetStatus::RoundTrip,
+        GetStatus::RoundTrip,
+    ),
+    opt(
+        "ZMQ_IROH_CONNECT_RELAY",
+        SetStatus::RoundTrip,
+        GetStatus::RoundTrip,
+    ),
+    opt(
+        "ZMQ_IROH_RANDOM_ROUTING_ID",
+        SetStatus::RoundTrip,
+        GetStatus::RoundTrip,
+    ),
+    opt(
+        "ZMQ_IROH_HANDOVER",
+        SetStatus::RoundTrip,
+        GetStatus::RoundTrip,
+    ),
+    opt("ZMQ_IROH_PUBLICKEY", SetStatus::ReadOnly, GetStatus::State),
     opt(
         "ZMQ_AFFINITY",
         SetStatus::AcceptedNoop,
@@ -714,8 +756,8 @@ const SOCKET_OPTION_MATRIX: &[SocketOptionEntry] = &[
     ),
     opt(
         "ZMQ_ROUTER_HANDOVER",
-        SetStatus::AcceptedNoop,
-        GetStatus::State,
+        SetStatus::RoundTrip,
+        GetStatus::RoundTrip,
     ),
     opt(
         "ZMQ_ROUTER_MANDATORY",
@@ -901,6 +943,7 @@ struct FunctionEntry {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SetStatus {
+    ReadOnly,
     RoundTrip,
     Command,
     AcceptedNoop,
@@ -1123,8 +1166,9 @@ fn option_status_counts_are_stable() {
             .or_insert(0) += 1;
     }
 
-    assert_eq!(counts.get("RoundTrip/RoundTrip"), Some(&47));
+    assert_eq!(counts.get("RoundTrip/RoundTrip"), Some(&56));
     assert_eq!(counts.get("AcceptedNoop/CompatDefault"), Some(&52));
-    assert_eq!(counts.get("AcceptedNoop/State"), Some(&8));
+    assert_eq!(counts.get("AcceptedNoop/State"), Some(&7));
     assert_eq!(counts.get("Command/WriteOnly"), Some(&2));
+    assert_eq!(counts.get("ReadOnly/State"), Some(&1));
 }

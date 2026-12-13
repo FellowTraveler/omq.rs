@@ -206,6 +206,11 @@ impl SocketDriver {
 
         for mut listener in self.endpoints.listeners.drain(..) {
             listener.stop().await;
+            if listener.endpoint.scheme() == "iroh" {
+                self.link.monitor.publish(MonitorEvent::EndpointClosed {
+                    endpoint: listener.endpoint.clone(),
+                });
+            }
         }
 
         for mut listener in self.endpoints.udp_listeners.drain(..) {
@@ -213,6 +218,7 @@ impl SocketDriver {
         }
 
         // Dropping an entry cancels and aborts its task.
+        let closed_dialers = self.iroh_dialer_endpoints();
         self.endpoints.dialers.clear();
         self.endpoints.udp_dialers.clear();
 
@@ -222,6 +228,9 @@ impl SocketDriver {
 
         for task in peer_tasks {
             stop_peer_task(task).await;
+        }
+        for endpoint in closed_dialers {
+            self.publish_endpoint_closed(&endpoint);
         }
 
         #[cfg(feature = "dart")]

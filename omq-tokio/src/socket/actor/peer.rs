@@ -74,14 +74,18 @@ impl SocketDriver {
     }
 
     async fn handle_peer_closed(&mut self, peer_id: u64, reason: DisconnectReason) {
-        let refused = matches!(reason, DisconnectReason::HandshakeRefused(_));
-        self.publish_close_failure(peer_id, &reason, refused);
+        let stopped = matches!(reason, DisconnectReason::HandshakeRefused(_))
+            || self
+                .peers
+                .get(&peer_id)
+                .is_some_and(PeerEntry::stop_after_handshake_failure);
+        self.publish_close_failure(peer_id, &reason, stopped);
 
         let Some(peer) = PeerLifecycle::new(self).remove_peer(peer_id, reason) else {
             return;
         };
 
-        self.finish_peer_close(peer_id, peer, refused).await;
+        self.finish_peer_close(peer_id, peer, stopped).await;
     }
 
     /// Close one peer on request. The connection heals like any dropped one:
@@ -100,7 +104,7 @@ impl SocketDriver {
 
     /// Stop a removed peer's task, then redial it if its route stays live.
     #[cfg_attr(not(feature = "dart"), expect(unused_variables))]
-    async fn finish_peer_close(&mut self, peer_id: u64, mut peer: PeerEntry, refused: bool) {
+    async fn finish_peer_close(&mut self, peer_id: u64, mut peer: PeerEntry, stopped: bool) {
         if let Some(task) = peer.task.take() {
             super::stop_peer_task(task).await;
         }
@@ -111,8 +115,8 @@ impl SocketDriver {
             return;
         }
 
-        // A refused handshake would be refused again; stop dialing.
-        if refused {
+        // An explicit refusal or configured handshake stop retires the route.
+        if stopped {
             if peer.origin.side.is_connect() {
                 self.drop_dial_route(peer.origin.route_id);
             }
@@ -146,6 +150,7 @@ impl SocketDriver {
         });
         // Removal handles a refused peer, a disabled reconnect and DART.
         if refused
+            || peer.stop_after_handshake_failure()
             || peer.progress.redialed
             || !peer.origin.side.is_connect()
             || matches!(peer.origin.options.reconnect, ReconnectPolicy::Disabled)
@@ -182,17 +187,30 @@ impl SocketDriver {
             .failed_attempts
             .load(Ordering::Relaxed)
             .saturating_add(1);
-        let redial = !matches!(options.reconnect, ReconnectPolicy::Disabled);
+        #[cfg(feature = "iroh")]
+        let iroh_node = dialer.iroh_node.clone();
+        let redial = !matches!(options.reconnect, ReconnectPolicy::Disabled)
+            && !options.reconnect_stop_handshake_failed;
         // Nothing took from the queue: the connection never became a peer.
         let queue = self.take_route_queue(route_id, redial);
         self.endpoints.dialers.retain(|d| d.route_id != route_id);
         if redial {
-            self.start_redial(endpoint, options, failed_attempts, queue);
+            self.start_redial(
+                endpoint,
+                options,
+                super::endpoints::DialStart {
+                    #[cfg(feature = "iroh")]
+                    iroh_node,
+                    failed_attempts,
+                    queue,
+                    ..Default::default()
+                },
+            );
         }
     }
 
     /// Monitor events for a peer that failed before or during its handshake.
-    fn publish_close_failure(&self, peer_id: u64, reason: &DisconnectReason, refused: bool) {
+    fn publish_close_failure(&self, peer_id: u64, reason: &DisconnectReason, stopped: bool) {
         let Some(peer) = self.peers.get(&peer_id) else {
             return;
         };
@@ -201,6 +219,17 @@ impl SocketDriver {
             let reason_text = match reason {
                 DisconnectReason::Error(text) => Some(text.clone()),
                 DisconnectReason::HandshakeRefused(refusal) => Some(refusal.to_string()),
+                DisconnectReason::AuthenticationFailed { status, reason } => {
+                    self.link
+                        .monitor
+                        .publish(MonitorEvent::HandshakeFailedAuth {
+                            endpoint: peer.origin.endpoint.clone(),
+                            peer_ident: peer.origin.ident.clone(),
+                            status: *status,
+                            reason: reason.clone(),
+                        });
+                    None
+                }
                 _ => None,
             };
 
@@ -211,7 +240,7 @@ impl SocketDriver {
             }
         }
 
-        if refused && peer.origin.side.is_connect() {
+        if stopped && peer.origin.side.is_connect() {
             self.link.monitor.publish(MonitorEvent::ConnectStopped {
                 endpoint: peer.origin.endpoint.clone(),
                 reason: reason.clone(),
@@ -241,10 +270,25 @@ impl SocketDriver {
                 .saturating_add(1)
         };
 
+        #[cfg(feature = "iroh")]
+        let iroh_node = self
+            .endpoints
+            .dialer(route_id)
+            .and_then(|dialer| dialer.iroh_node.clone());
         let queue = self.take_route_queue(route_id, keep_queue);
         // Only this route: the endpoint may carry other connects.
         self.endpoints.dialers.retain(|d| d.route_id != route_id);
-        self.start_redial(endpoint, options, failed_attempts, queue);
+        self.start_redial(
+            endpoint,
+            options,
+            super::endpoints::DialStart {
+                #[cfg(feature = "iroh")]
+                iroh_node,
+                failed_attempts,
+                queue,
+                ..Default::default()
+            },
+        );
     }
 
     pub(super) fn evict_peer_for_handover(&mut self, peer_id: u64) {
@@ -265,7 +309,10 @@ impl SocketDriver {
     /// needs no receive check here: its only peer type is RADIO, which
     /// sends `[group, body]` and nothing else.
     pub(super) fn inproc_direct_inbound(&self) -> bool {
-        self.resources.authenticated_recv_sink.is_none()
+        let preserves_metadata = self.resources.authenticated_recv_sink.is_none()
+            || super::peer_materialize::can_bypass_actor_recv(self.socket_type)
+            || self.socket_type == SocketType::Rep;
+        preserves_metadata
             && !matches!(
                 self.socket_type,
                 SocketType::Pub
@@ -390,7 +437,12 @@ impl SocketDriver {
             .filter(|ring| !self.peers.contains_key(&ring.peer_id))
             .count();
 
-        lanes + rings
+        let authenticated = self
+            .resources
+            .recv_sink_config
+            .as_ref()
+            .map_or(0, |config| config.departed_authenticated_lanes());
+        lanes + rings + authenticated
     }
 
     /// Dispatch on transport type: byte-stream conns get the full
@@ -538,7 +590,7 @@ pub(crate) fn spawn_driver(
     driver: SocketDriver,
     io_pool: &crate::context::IoPoolHandle,
 ) -> tokio::task::JoinHandle<()> {
-    io_pool.spawn_primary(async move { driver.run().await })
+    io_pool.spawn_primary(async move { Box::pin(driver.run()).await })
 }
 
 /// A lost client peer's route, as its redial needs it.

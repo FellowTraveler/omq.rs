@@ -1152,12 +1152,17 @@ fn events_after_send() {
 }
 
 #[test]
-fn router_handover_always_on() {
+fn router_handover_round_trips() {
     let ctx = zmq_ctx_new();
     let s = zmq_socket(ctx, ZMQ_ROUTER);
-    // omq always does identity handover; set succeeds, get returns 1.
+    // libzmq keeps the old connection by default; handover is opt-in.
+    assert_eq!(get_i32(s, ZMQ_ROUTER_HANDOVER), 0);
     assert_eq!(set_i32(s, ZMQ_ROUTER_HANDOVER, 1), 0);
     assert_eq!(get_i32(s, ZMQ_ROUTER_HANDOVER), 1);
+    assert_eq!(set_i32(s, ZMQ_ROUTER_HANDOVER, 2), -1);
+    assert_eq!(get_i32(s, ZMQ_ROUTER_HANDOVER), 1);
+    assert_eq!(set_i32(s, ZMQ_ROUTER_HANDOVER, 0), 0);
+    assert_eq!(get_i32(s, ZMQ_ROUTER_HANDOVER), 0);
     zmq_close(s);
     zmq_ctx_term(ctx);
 }

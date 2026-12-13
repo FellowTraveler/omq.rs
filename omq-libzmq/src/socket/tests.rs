@@ -1,4 +1,5 @@
 use super::*;
+use omq_tokio::engine::StateSignal;
 
 #[test]
 fn receive_signal_retains_its_descriptor_after_socket_close() {
@@ -11,12 +12,16 @@ fn receive_signal_retains_its_descriptor_after_socket_close() {
     // SAFETY: this test owns the live socket handle.
     let sock = unsafe { crate::handle::socket(socket) }.unwrap();
     let fd = sock.notify.recv_fd();
-    let sink = sock.recv.sink_config.get().unwrap().take_sink().unwrap();
-
+    // Exercise the direct sink's real callback even when this build also
+    // supports the shared authenticated receive path.
+    let (producer, _consumer) = yring::spsc(16);
+    let config =
+        materialize::build_recv_sink(sock, 16, false, producer, Arc::new(StateSignal::new()));
+    let sink = config.take_sink().unwrap();
+    drop(config);
     let omq_tokio::engine::RecvSink::Yring(sink) = sink else {
         panic!("expected direct receive sink");
     };
-
     let signal = sink.signal;
     drop(sink.producer);
     assert_eq!(zmq_close(socket), 0);

@@ -5,6 +5,13 @@ Fuzz tests, soak tests, and releases: [RELEASING.md](RELEASING.md).
 
 ## Building and linting
 
+Iroh builds use the local `.cargo/config.toml` patch for `vendor/iroh`, based on
+Iroh 1.6.0 at commit `9432590936f1bb9b7ad6d3933d5584c0da1478fd`. The sole source
+change forwards `Connection::set_send_window` to noq; upstream licenses and
+`.cargo_vcs_info.json` are retained. Run Cargo from this checkout (including its
+binding subdirectories) so it loads the patch. Publishing Iroh-enabled crates
+requires this API upstream or the same patch in the consuming workspace.
+
 ```sh
 cargo build --workspace
 cargo fmt
@@ -32,6 +39,17 @@ cargo test -p omq-tokio --test omq_stress_connect_before_bind -- --test-threads=
 ./scripts/test-cppzmq.sh
 ./scripts/test-php.sh
 ruby scripts/test-php-matrix.rb   # OMQ.php in official PHP images; --all for every version
+```
+
+Iroh network isolation tests use separate Linux containers and publish no host
+ports. Build the `iroh` library test binary in a named Docker target volume,
+then pass its container path to the runner. Only these temporary containers
+receive `NET_ADMIN`; the runner removes them and their bridge on exit.
+
+```sh
+docker build -f scripts/iroh-network.Dockerfile -t omq-iroh-network-tests .
+python3 scripts/test-iroh-isolated.py --context colima \
+  --volume omq-iroh-overnight-target --binary /target/debug/deps/omq_tokio-HASH
 ```
 
 Loom and Miri:

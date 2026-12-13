@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional Iroh transport with shared context nodes, service ALPNs, discovery,
+  relay configuration, verified peer admission, and per-endpoint option snapshots.
+- Routing probes before application data and configurable ROUTER identity handover.
+
+### Fixed
+
+- Preserve authenticated receive metadata through inproc delivery paths.
+- Wait for Iroh node shutdown before terminating owned context runtimes.
+
 ## [0.44.0] - 2026-12-13
 
 ### Breaking

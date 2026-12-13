@@ -19,6 +19,9 @@ use crate::socket::DEFAULT_HWM;
 #[cfg(feature = "quic")]
 mod quic;
 
+#[cfg(feature = "iroh")]
+pub(crate) mod iroh;
+
 mod codes;
 mod get;
 mod raw;
@@ -49,6 +52,8 @@ fn overlay(
 #[derive(Clone, Debug)]
 #[expect(clippy::struct_excessive_bools)]
 pub(crate) struct SocketOverlay {
+    #[cfg(feature = "iroh")]
+    pub iroh: omq_tokio::IrohOptions,
     /// `ZMQ_SNDHWM` as set; [`hwm_bound`] gives the bound it applies.
     pub send_hwm: Option<u32>,
     /// `ZMQ_RCVHWM` as set; [`hwm_bound`] gives the bound it applies.
@@ -56,6 +61,7 @@ pub(crate) struct SocketOverlay {
     pub linger: LingerSetting,
     pub identity: Bytes,
     pub router_mandatory: bool,
+    pub router_handover: bool,
     pub reconnect: ReconnectOverlay,
     pub heartbeat: HeartbeatOverlay,
     pub max_message_size: Option<usize>,
@@ -361,11 +367,14 @@ impl QuicOverlay {
 impl Default for SocketOverlay {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "iroh")]
+            iroh: omq_tokio::IrohOptions::default(),
             send_hwm: None,
             recv_hwm: None,
             linger: LingerSetting::Unset,
             identity: Bytes::new(),
             router_mandatory: false,
+            router_handover: false,
             reconnect: ReconnectOverlay::default(),
             heartbeat: HeartbeatOverlay::default(),
             max_message_size: None,
@@ -485,6 +494,12 @@ impl SocketOverlay {
             max_peer_subscriptions: PeerLimitsOverlay::limit(self.limits.max_peer_subscriptions),
             arena_threshold: self.arena_threshold,
             router_mandatory: self.router_mandatory,
+            probe_router: self.probe_router,
+            router_handover: if self.router_handover {
+                omq_tokio::options::RouterHandover::Replace
+            } else {
+                omq_tokio::options::RouterHandover::Reject
+            },
             heartbeat_interval: self.heartbeat.ivl,
             heartbeat_ttl: self.heartbeat.ttl,
             heartbeat_timeout: self.heartbeat.timeout,
@@ -497,6 +512,8 @@ impl SocketOverlay {
             backlog: u32::try_from(self.backlog).unwrap_or(DEFAULT_BACKLOG),
             recv_buffer_size: self.rcvbuf,
             mechanism: self.mechanism_setup(),
+            #[cfg(feature = "iroh")]
+            iroh: self.iroh.clone(),
             on_mute: self.on_mute,
             compression_level: self.compression.level,
             compression_dict: self.compression.dict.clone(),
@@ -506,6 +523,7 @@ impl SocketOverlay {
             xpub_verbose: self.xpub_verbose,
             xpub_verboser: self.xpub_verboser,
             reconnect_stop_conn_refused: (self.reconnect.stop & 1) != 0,
+            reconnect_stop_handshake_failed: (self.reconnect.stop & 2) != 0,
             ws: self.ws.options(),
             wss_tls: self.wss.tls(),
             #[cfg(feature = "quic")]
