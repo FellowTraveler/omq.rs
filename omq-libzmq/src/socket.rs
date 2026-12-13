@@ -16,6 +16,8 @@ use crate::opts::{LingerSetting, SocketOverlay};
 
 mod endpoint;
 mod materialize;
+#[cfg(feature = "iroh")]
+pub(crate) use materialize::enable_iroh_metadata;
 mod monitor;
 mod state;
 

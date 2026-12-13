@@ -185,9 +185,9 @@ share the drain. PEER, PULL, and GATHER can claim a lane with
 belongs to one connection generation. See the
 [receive backpressure contract](../DEVELOPMENT.md#receive-lane-backpressure).
 
-C sockets that retain authentication metadata use bounded per-peer MPSC lanes
-and one fair application receiver. Each queued message carries its peer's
-properties; Iroh-enabled builds use these lanes even before an Iroh endpoint is added.
+Ordinary C sockets use SPSC receive rings. Sockets retaining authentication
+metadata use bounded per-peer rings with batched capacity returns and fair
+receives; adding Iroh enables these lanes while preserving existing ring peers.
 
 Backpressure is per connection: a full lane stops reading from that
 connection only, then its transport buffers and the sender's queues fill while

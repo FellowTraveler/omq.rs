@@ -178,3 +178,103 @@ fn iovec_apis_are_link_compatible_stubs() {
     crate::zmq_close(push);
     crate::zmq_ctx_term(ctx);
 }
+
+#[test]
+fn ordinary_socket_keeps_direct_receive_even_when_iroh_is_compiled() {
+    let context = crate::zmq_ctx_new();
+    let socket = crate::zmq_socket(context, 7);
+    assert_eq!(
+        crate::zmq_bind(socket, c"inproc://ordinary-ring".as_ptr()),
+        0
+    );
+    // SAFETY: this test owns the live socket on this thread.
+    let sock = unsafe { crate::handle::socket(socket) }.unwrap();
+    assert!(crate::send_recv::direct_frame_recv(sock));
+    assert_eq!(crate::zmq_close(socket), 0);
+    assert_eq!(crate::zmq_ctx_term(context), 0);
+}
+
+#[cfg(feature = "iroh")]
+#[test]
+fn metadata_activation_preserves_partial_multipart_and_existing_ring_peers() {
+    let context = crate::zmq_ctx_new();
+    let pull = crate::zmq_socket(context, 7);
+    let old = crate::zmq_socket(context, 8);
+    let new = crate::zmq_socket(context, 8);
+    for socket in [pull, old, new] {
+        set_int_options(socket, &[(27, 2000), (28, 2000), (17, 0)]);
+    }
+    let endpoint = c"inproc://metadata-transition";
+    assert_eq!(crate::zmq_bind(pull, endpoint.as_ptr()), 0);
+    assert_eq!(crate::zmq_connect(old, endpoint.as_ptr()), 0);
+    assert_eq!(crate::zmq_send(old, b"head".as_ptr().cast(), 4, 2), 4);
+    assert_eq!(crate::zmq_send(old, b"tail".as_ptr().cast(), 4, 0), 4);
+    let mut buffer = [0_u8; 8];
+    assert_eq!(crate::zmq_recv(pull, buffer.as_mut_ptr().cast(), 8, 0), 4);
+    assert_eq!(&buffer[..4], b"head");
+    // SAFETY: the socket remains owned by this test thread.
+    let sock = unsafe { crate::handle::socket(pull) }.unwrap();
+    crate::socket::enable_iroh_metadata(sock).unwrap();
+    let mut more = 0_i32;
+    let mut length = size_of::<i32>();
+    assert_eq!(
+        crate::zmq_getsockopt(pull, 13, (&raw mut more).cast(), &raw mut length),
+        0
+    );
+    assert_eq!(more, 1);
+    assert_eq!(crate::zmq_recv(pull, buffer.as_mut_ptr().cast(), 8, 0), 4);
+    assert_eq!(&buffer[..4], b"tail");
+    assert_eq!(crate::zmq_connect(new, endpoint.as_ptr()), 0);
+    assert_eq!(crate::zmq_send(old, b"old".as_ptr().cast(), 3, 0), 3);
+    assert_eq!(crate::zmq_send(new, b"new".as_ptr().cast(), 3, 0), 3);
+    let mut received = Vec::new();
+    for _ in 0..2 {
+        assert_eq!(crate::zmq_recv(pull, buffer.as_mut_ptr().cast(), 8, 0), 3);
+        received.push(buffer[..3].to_vec());
+    }
+    received.sort();
+    assert_eq!(received, [b"new".to_vec(), b"old".to_vec()]);
+    for socket in [old, new, pull] {
+        assert_eq!(crate::zmq_close(socket), 0);
+    }
+    assert_eq!(crate::zmq_ctx_term(context), 0);
+}
+
+#[cfg(feature = "iroh")]
+#[test]
+fn metadata_activation_keeps_actor_routed_backlog_in_order() {
+    let context = crate::zmq_ctx_new();
+    let router = crate::zmq_socket(context, 6);
+    let dealer = crate::zmq_socket(context, 5);
+    for socket in [router, dealer] {
+        set_int_options(socket, &[(27, 2000), (28, 2000), (17, 0), (24, 1)]);
+    }
+    let endpoint = c"inproc://metadata-router-backlog";
+    assert_eq!(crate::zmq_bind(router, endpoint.as_ptr()), 0);
+    assert_eq!(crate::zmq_connect(dealer, endpoint.as_ptr()), 0);
+    for sequence in 0_u8..64 {
+        assert_eq!(
+            crate::zmq_send(dealer, (&raw const sequence).cast(), 1, 0),
+            1
+        );
+    }
+    let mut buffer = [0_u8; 256];
+    assert!(crate::zmq_recv(router, buffer.as_mut_ptr().cast(), 256, 0) > 0);
+    // SAFETY: this test owns the socket throughout activation and receives.
+    let sock = unsafe { crate::handle::socket(router) }.unwrap();
+    crate::socket::enable_iroh_metadata(sock).unwrap();
+    for sequence in 0_u8..64 {
+        if sequence > 0 {
+            assert!(crate::zmq_recv(router, buffer.as_mut_ptr().cast(), 256, 0) > 0);
+        }
+        assert_eq!(
+            crate::zmq_recv(router, buffer.as_mut_ptr().cast(), 256, 0),
+            1
+        );
+        assert_eq!(buffer[0], sequence);
+    }
+    for socket in [dealer, router] {
+        assert_eq!(crate::zmq_close(socket), 0);
+    }
+    assert_eq!(crate::zmq_ctx_term(context), 0);
+}

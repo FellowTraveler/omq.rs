@@ -101,3 +101,68 @@ fn a_ready_peer_after_many_idle_peers_never_reports_false_empty() {
     assert!(receiver.is_empty());
     drop(idle);
 }
+
+#[tokio::test]
+async fn full_lane_returns_capacity_in_batches_instead_of_on_every_receive() {
+    use futures::FutureExt;
+    let (config, mut receiver) = configured(4);
+    let mut sink = peer(&config, 1, b"sender");
+    for _ in 0..4 {
+        sink.try_deliver(Message::single("queued")).unwrap();
+    }
+    let sender = sink.authenticated_sender().unwrap();
+    let reserve = sender.reserve();
+    tokio::pin!(reserve);
+    assert!(reserve.as_mut().now_or_never().is_none());
+    receiver.try_recv().unwrap();
+    assert!(reserve.as_mut().now_or_never().is_none());
+    receiver.try_recv().unwrap();
+    assert!(reserve.as_mut().now_or_never().unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn cancelled_reservation_and_receiver_drop_do_not_strand_capacity() {
+    use futures::FutureExt;
+    let (config, mut receiver) = configured(1);
+    let mut sink = peer(&config, 1, b"sender");
+    let sender = sink.authenticated_sender().unwrap();
+    let reserved = sender.reserve().await.unwrap();
+    assert_eq!(sender.capacity(), 0);
+    drop(reserved);
+    assert_eq!(sender.capacity(), 1);
+    sink.try_deliver(Message::single("queued")).unwrap();
+    {
+        let blocked = sender.reserve();
+        tokio::pin!(blocked);
+        assert!(blocked.as_mut().now_or_never().is_none());
+    }
+    receiver.try_recv().unwrap();
+    sink.try_deliver(Message::single("queued again")).unwrap();
+    let blocked = sender.reserve();
+    tokio::pin!(blocked);
+    assert!(blocked.as_mut().now_or_never().is_none());
+    drop(receiver);
+    assert!(blocked.as_mut().now_or_never().unwrap().is_err());
+}
+
+#[test]
+fn metadata_receives_do_not_signal_producers_that_are_not_waiting() {
+    let (config, mut receiver) = configured(4);
+    let mut sink = peer(&config, 1, b"sender");
+    let space = sink.direct_space().unwrap();
+    let seen = space.generation();
+    for _ in 0..8 {
+        sink.try_deliver(Message::single("ready")).unwrap();
+        receiver.try_recv().unwrap();
+    }
+    assert_eq!(space.generation(), seen);
+    for _ in 0..4 {
+        sink.try_deliver(Message::single("full")).unwrap();
+    }
+    assert!(!sink.direct_has_space());
+    receiver.try_recv().unwrap();
+    assert_eq!(space.generation(), seen);
+    receiver.try_recv().unwrap();
+    assert_ne!(space.generation(), seen);
+    assert!(sink.direct_has_space());
+}

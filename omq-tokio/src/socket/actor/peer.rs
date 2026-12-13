@@ -528,7 +528,9 @@ impl SocketDriver {
 
     pub(super) fn stage_receive(&mut self, peer_id: u64, message: Message) {
         debug_assert!(self.pending_receive.is_none());
-        let properties = if self.resources.authenticated_recv_sink.is_some() {
+        let properties = if self.resources.authenticated_recv_sink.is_some()
+            && peer_id >= self.resources.authenticated_first_peer
+        {
             let Some(properties) = self
                 .peers
                 .get(&peer_id)

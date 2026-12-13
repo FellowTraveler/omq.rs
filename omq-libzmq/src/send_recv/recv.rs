@@ -224,9 +224,36 @@ pub(crate) fn authenticated_recv_has_more(sock: &OmqSocket) -> bool {
 
 type AuthenticatedMessage = (omq_tokio::Message, Arc<omq_tokio::proto::PeerProperties>);
 
+/// Alternate metadata lanes with ordinary rings retained from before activation.
 pub(super) fn try_recv_authenticated_message(
     sock: &OmqSocket,
 ) -> Result<Option<AuthenticatedMessage>, c_int> {
+    use std::sync::atomic::Ordering;
+    let prefer_metadata = sock.recv.prefer_authenticated.load(Ordering::Relaxed);
+    if !prefer_metadata && let Some(item) = try_recv_ordinary_with_properties(sock) {
+        sock.recv
+            .prefer_authenticated
+            .store(true, Ordering::Relaxed);
+        return Ok(Some(item));
+    }
+    if let Some(item) = try_recv_metadata_only(sock)? {
+        sock.recv
+            .prefer_authenticated
+            .store(false, Ordering::Relaxed);
+        return Ok(Some(item));
+    }
+    Ok(try_recv_ordinary_with_properties(sock))
+}
+
+fn try_recv_ordinary_with_properties(sock: &OmqSocket) -> Option<AuthenticatedMessage> {
+    static EMPTY: std::sync::LazyLock<Arc<omq_tokio::proto::PeerProperties>> =
+        std::sync::LazyLock::new(|| Arc::new(omq_tokio::proto::PeerProperties::default()));
+    // SAFETY: the socket's application thread owns both consumers.
+    let consumers = unsafe { sock.recv.consumers.get() }.as_mut()?;
+    try_pop_dual(consumers, sock).map(|message| (message, EMPTY.clone()))
+}
+
+fn try_recv_metadata_only(sock: &OmqSocket) -> Result<Option<AuthenticatedMessage>, c_int> {
     // SAFETY: libzmq sockets are accessed by at most one application thread.
     let Some(receiver) = (unsafe { sock.recv.authenticated.get() }).as_mut() else {
         return Err(ETERM);
@@ -236,11 +263,6 @@ pub(super) fn try_recv_authenticated_message(
     while !budget.exhausted() {
         match receiver.try_recv() {
             Ok(item) => {
-                // Direct inproc producers wait on the shared space signal, while
-                // network drivers wait on the channel's reserved capacity.
-                if let Some(config) = sock.recv.sink_config.get() {
-                    config.notify_space();
-                }
                 let (message, properties) = item.into_parts();
                 let _ = budget.account(message.byte_len());
 
@@ -260,20 +282,18 @@ pub(super) fn try_recv_authenticated_message(
     Ok(None)
 }
 
-/// Keep `ZMQ_FD` level-triggered for the authenticated queue: once it is
-/// empty, reset the readiness counter. The sink signals every message, so
-/// the counter otherwise stays set and an event loop on the descriptor
-/// spins. A message that lands in between is signaled again.
+/// Reset readiness only when metadata lanes and retained ordinary rings are
+/// empty. Recheck after draining the descriptor to preserve concurrent arrivals.
 fn settle_authenticated_fd(
     sock: &OmqSocket,
     receiver: &omq_tokio::engine::AuthenticatedRecvReceiver,
 ) {
-    if !receiver.is_empty() {
+    if !receiver.is_empty() || sock.recv_has_data() {
         return;
     }
     let notify = sock.notify.recv_notifier();
     notify.drain();
-    if !receiver.is_empty() {
+    if !receiver.is_empty() || sock.recv_has_data() {
         notify.signal();
     }
 }
@@ -295,7 +315,12 @@ pub(crate) fn pop_recv_frame_with_properties(
     sock: &OmqSocket,
     flags: c_int,
 ) -> Result<ReceivedPart, c_int> {
-    if !authenticated_recv_configured(sock) {
+    if !authenticated_recv_configured(sock)
+        || sock
+            .recv
+            .drain_nonempty
+            .load(std::sync::atomic::Ordering::Relaxed)
+    {
         return pop_recv_frame(sock, flags)
             .map(|(frame, more)| ReceivedPart::new(frame, more, None));
     }
@@ -456,14 +481,14 @@ fn prepare_external_recv(
 /// Keep `ZMQ_FD` level-triggered: once both rings are empty, reset the
 /// readiness counter. A message that lands in between is signaled again.
 fn settle_recv_fd(sock: &OmqSocket, cons: &crate::socket::RecvConsumers) {
-    if !cons.fast.is_empty() || !cons.pump.is_empty() {
+    if !cons.fast.is_empty() || !cons.pump.is_empty() || authenticated_recv_has_data(sock) {
         return;
     }
 
     let notify = sock.notify.recv_notifier();
     notify.drain();
 
-    if !cons.fast.is_empty() || !cons.pump.is_empty() {
+    if !cons.fast.is_empty() || !cons.pump.is_empty() || authenticated_recv_has_data(sock) {
         notify.signal();
     }
 }

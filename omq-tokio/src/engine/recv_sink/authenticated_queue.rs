@@ -10,7 +10,10 @@ use tokio::sync::mpsc;
 
 use super::{AuthenticatedRecvItem, AuthenticatedRecvSink, RecvSink};
 
-type Lanes = Mutex<VecDeque<mpsc::Receiver<AuthenticatedRecvItem>>>;
+mod lane;
+pub(crate) use lane::{Permit, Sender};
+
+type Lanes = Mutex<VecDeque<lane::Receiver>>;
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +22,7 @@ mod tests;
 pub(super) struct Registration {
     lanes: Weak<Lanes>,
     capacity: usize,
+    signal: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Registration {
@@ -32,8 +36,8 @@ impl Registration {
         })
     }
 
-    pub(super) fn register(&self) -> mpsc::Sender<AuthenticatedRecvItem> {
-        let (sender, receiver) = mpsc::channel(self.capacity);
+    pub(super) fn register(&self) -> Sender {
+        let (sender, receiver) = lane::channel(self.capacity, self.signal.clone());
         if let Some(lanes) = self.lanes.upgrade() {
             let mut lanes = lanes.lock();
             // Churn without application receives must not retain empty dead lanes.
@@ -88,7 +92,7 @@ impl AuthenticatedRecvReceiver {
     /// Whether all peer queues currently contain no messages.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.lanes.lock().iter().all(mpsc::Receiver::is_empty)
+        self.lanes.lock().iter().all(lane::Receiver::is_empty)
     }
 
     #[cfg(test)]
@@ -127,6 +131,7 @@ pub(super) fn channel(
     let registration = Registration {
         lanes: Arc::downgrade(&lanes),
         capacity,
+        signal,
     };
     let sender = registration.register();
     (
@@ -134,7 +139,6 @@ pub(super) fn channel(
             registration,
             sender,
             space: None,
-            signal,
             peer_properties: None,
         }),
         AuthenticatedRecvReceiver {

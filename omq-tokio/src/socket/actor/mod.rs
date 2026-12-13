@@ -364,6 +364,7 @@ pub(crate) struct Resources {
     recv_ip_rate_limiter: Option<Arc<SharedIpRateLimiter>>,
     recv_sink_config: Option<Arc<crate::engine::RecvSinkConfig>>,
     authenticated_recv_sink: Option<crate::engine::RecvSink>,
+    authenticated_first_peer: u64,
     /// Large-body buffers this socket's connections share. omq-libzmq
     /// sockets have none, so `zmq_msg_data` can expose each body in place.
     recv_buf_pool: Option<Arc<crate::engine::driver::RecvBufPool>>,
@@ -396,6 +397,7 @@ impl SocketDriver {
             recv_ip_rate_limiter: recv_ip_rate_limiter(&options),
             recv_sink_config: env.recv_sink_config,
             authenticated_recv_sink,
+            authenticated_first_peer: 0,
             recv_buf_pool: (env.compatibility == crate::routing::Compatibility::Native)
                 .then(crate::engine::driver::RecvBufPool::new),
         };
@@ -425,23 +427,30 @@ impl SocketDriver {
     }
 
     async fn run(mut self) {
+        while self.run_receive_epoch().await {}
+        self.teardown().await;
+    }
+
+    /// Restart only when metadata is enabled, retaining reservations otherwise.
+    async fn run_receive_epoch(&mut self) -> bool {
         let authenticated_sender = self.authenticated_sender();
         let authenticated_credit = reserve_authenticated(authenticated_sender.as_ref());
         tokio::pin!(authenticated_credit);
-
-        loop {
+        while !self.metadata_sender_changed(authenticated_sender.is_some()) {
             let pending_peer = self.pending_receive.as_ref().map(|pending| pending.peer_id);
             // Closing drops a blocked receive, then starts a fresh reservation.
             if self.close.started && self.pending_receive.take().is_some() {
                 authenticated_credit.set(reserve_authenticated(authenticated_sender.as_ref()));
             }
 
-            let retry_receive = authenticated_sender.is_none();
-            if !self.service_backlogs(pending_peer, retry_receive).await {
-                self.teardown().await;
-                return;
+            if !self
+                .service_backlogs(pending_peer, !self.pending_metadata())
+                .await
+            {
+                return false;
             }
 
+            let pending_authenticated = self.pending_metadata();
             let linger_sleep = self.linger_sleep();
             let close_seen = self.close_drain_wait();
 
@@ -457,12 +466,10 @@ impl SocketDriver {
             tokio::select! {
                 biased;
                 () = self.link.cancel.cancelled() => {
-                    self.teardown().await;
-                    return;
+                    return false;
                 }
                 () = async { linger_sleep.unwrap().await }, if self.close.deadline.is_some() => {
-                    self.teardown().await;
-                    return;
+                    return false;
                 }
                 () = self.close.progress.changed_after(close_seen.unwrap_or(0)), if close_seen.is_some() => {}
                 cmd = self.link.cmd_rx.recv(), if !self.close.started || !self.link.cmd_rx.is_empty() => {
@@ -471,21 +478,19 @@ impl SocketDriver {
                 Some(evt) = self.mail.internal_rx.recv() => {
                     self.handle_internal_event(evt).await;
                 }
-                Some(completion) = self.mail.peer_completions.next(), if !self.mail.peer_completions.is_empty() => {
-                    if let Ok(completion) = completion {
-                        self.handle_peer_completion(completion).await;
-                    }
+                Some(Ok(completion)) = self.mail.peer_completions.next(), if !self.mail.peer_completions.is_empty() => {
+                    self.handle_peer_completion(completion).await;
                 }
                 Some((peer_id, event)) = self.mail.peer_control_rx.recv() => {
                     self.handle_peer_control(peer_id, event).await;
                 }
                 permit = &mut authenticated_credit,
-                    if self.pending_receive.is_some() && authenticated_sender.is_some() => {
+                    if pending_authenticated => {
                     self.deliver_authenticated(permit).await;
                     authenticated_credit.set(reserve_authenticated(authenticated_sender.as_ref()));
                 }
                 () = self.link.recv_tx.space_ready(),
-                    if self.pending_receive.is_some() && authenticated_sender.is_none() => {}
+                    if self.pending_receive.is_some() && !pending_authenticated => {}
                 Ok(data) = std::future::poll_fn(|context| self.mail.peer_out_rx.as_mut().unwrap().poll_recv(context)),
                     if self.pending_receive.is_none() && self.mail.pending_peer_data.is_none() => {
                     self.drain_peer_data(data).await;
@@ -494,11 +499,40 @@ impl SocketDriver {
                     if !self.mail.stream_disconnects.is_empty() && self.pending_receive.is_none() => {}
             }
         }
+        true
+    }
+
+    fn pending_metadata(&self) -> bool {
+        self.pending_receive
+            .as_ref()
+            .is_some_and(|pending| pending.properties.is_some())
+    }
+
+    fn metadata_sender_changed(&mut self, had_sender: bool) -> bool {
+        self.refresh_authenticated_sink();
+        self.resources.authenticated_recv_sink.is_some() != had_sender
+    }
+
+    fn refresh_authenticated_sink(&mut self) -> bool {
+        if self.resources.authenticated_recv_sink.is_some() {
+            return false;
+        }
+        let sink = self
+            .resources
+            .recv_sink_config
+            .as_ref()
+            .and_then(|config| config.authenticated_sink());
+        let changed = sink.is_some();
+        if changed {
+            self.resources.authenticated_first_peer = self.next_peer_id;
+        }
+        self.resources.authenticated_recv_sink = sink;
+        changed
     }
 
     /// Sender for receives that carry peer properties. `None` without an
     /// authenticated sink.
-    fn authenticated_sender(&self) -> Option<mpsc::Sender<crate::engine::AuthenticatedRecvItem>> {
+    fn authenticated_sender(&self) -> Option<crate::engine::AuthenticatedSender> {
         self.resources
             .authenticated_recv_sink
             .as_ref()
@@ -537,7 +571,7 @@ impl SocketDriver {
     async fn deliver_authenticated(
         &mut self,
         permit: core::result::Result<
-            mpsc::Permit<'_, crate::engine::AuthenticatedRecvItem>,
+            crate::engine::AuthenticatedPermit<'_>,
             mpsc::error::SendError<()>,
         >,
     ) {

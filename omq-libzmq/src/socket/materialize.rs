@@ -285,13 +285,7 @@ pub(crate) fn ensure_materialized(sock: &Arc<OmqSocket>) -> Result<(), c_int> {
     let recv_space = Arc::new(StateSignal::new());
     let _ = sock.recv.space.set(recv_space.clone());
 
-    let recv_sink_cfg = build_recv_sink(
-        sock,
-        cap,
-        needs_zap || cfg!(feature = "iroh"),
-        fast_prod,
-        recv_space.clone(),
-    );
+    let recv_sink_cfg = build_recv_sink(sock, cap, needs_zap, fast_prod, recv_space.clone());
     let _ = sock.recv.sink_config.set(recv_sink_cfg.clone());
 
     // Enter the tokio runtime context so that Socket::new (which calls
@@ -398,4 +392,17 @@ async fn push_to_pump(
     {
         notify.signal_recv();
     }
+}
+
+/// Start retaining peer properties only when this socket adds Iroh. Existing
+/// ordinary peers keep their rings; the application drains both receive paths.
+#[cfg(feature = "iroh")]
+pub(crate) fn enable_iroh_metadata(sock: &Arc<OmqSocket>) -> Result<(), c_int> {
+    ensure_materialized(sock)?;
+    let config = sock.recv.sink_config.get().ok_or(ETERM)?;
+    if let Some(receiver) = config.enable_authenticated() {
+        // SAFETY: bind/connect and receive belong to the same application thread.
+        *unsafe { sock.recv.authenticated.get() } = Some(receiver);
+    }
+    Ok(())
 }

@@ -28,7 +28,7 @@ mod recv_sink;
 mod ring_drain;
 
 pub use recv_sink::AuthenticatedRecvReceiver;
-pub(crate) use recv_sink::reserve_authenticated;
+pub(crate) use recv_sink::{AuthenticatedPermit, AuthenticatedSender, reserve_authenticated};
 
 pub(crate) mod send_pipe;
 pub(crate) mod shm_state;

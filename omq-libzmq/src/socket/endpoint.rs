@@ -184,6 +184,10 @@ pub extern "C" fn zmq_bind(sock_ptr: *mut c_void, addr: *const libc::c_char) -> 
     drop(ov);
 
     let inner = c_try!(materialized(sock));
+    #[cfg(feature = "iroh")]
+    if iroh.is_some() {
+        c_try!(super::enable_iroh_metadata(sock));
+    }
     let resolved = c_try!(run_on_socket(sock, inner, move |s| async move {
         #[cfg(feature = "iroh")]
         if let Some(options) = iroh {
@@ -236,6 +240,10 @@ pub extern "C" fn zmq_connect(sock_ptr: *mut c_void, addr: *const libc::c_char) 
     };
 
     let inner = c_try!(materialized(sock));
+    #[cfg(feature = "iroh")]
+    if iroh.is_some() {
+        c_try!(super::enable_iroh_metadata(sock));
+    }
     c_try!(run_on_socket(sock, inner, move |s| async move {
         #[cfg(feature = "iroh")]
         if let Some(options) = iroh {

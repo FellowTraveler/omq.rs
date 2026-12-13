@@ -65,7 +65,8 @@ async fn authenticated_direct_sink_reports_full_and_recovers_when_drained() {
         omq_proto::proto::command::PeerProperties::default(),
     ));
     assert!(sink.supports_direct());
-    assert!(Arc::ptr_eq(&sink.direct_space().unwrap(), &space));
+    let lane_space = sink.direct_space().unwrap();
+    let seen = lane_space.generation();
     sink.try_deliver(Message::single("first")).unwrap();
     assert!(!sink.direct_has_space());
     assert!(matches!(
@@ -78,7 +79,7 @@ async fn authenticated_direct_sink_reports_full_and_recovers_when_drained() {
     tokio::time::timeout(std::time::Duration::from_secs(1), ready)
         .await
         .unwrap();
-    config.notify_space();
+    assert_ne!(lane_space.generation(), seen);
     assert!(sink.direct_has_space());
     sink.try_deliver(Message::single("second")).unwrap();
     assert_eq!(

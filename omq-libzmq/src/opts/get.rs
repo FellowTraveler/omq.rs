@@ -158,6 +158,10 @@ fn rcvmore(sock_arc: &OmqSocket) -> bool {
         sock_arc.ctx.zap.has_more(sock_arc.id)
     } else if crate::send_recv::authenticated_recv_configured(sock_arc) {
         crate::send_recv::authenticated_recv_has_more(sock_arc)
+            || sock_arc
+                .recv
+                .drain_nonempty
+                .load(std::sync::atomic::Ordering::Relaxed)
     } else {
         sock_arc
             .recv
