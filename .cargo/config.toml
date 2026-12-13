@@ -2,6 +2,5 @@
 rustflags = ["-C", "target-cpu=native"]
 
 [patch.crates-io]
-iroh = { path = "vendor/iroh" }
 omq-proto = { path = "omq-proto" }
 omq-tokio = { path = "omq-tokio" }

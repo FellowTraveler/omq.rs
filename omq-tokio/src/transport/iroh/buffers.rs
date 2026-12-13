@@ -7,7 +7,9 @@ pub(super) type LocalIo = Join<DuplexStream, DuplexStream>;
 // connection credit so a service-specific limit can take effect immediately.
 pub(super) const DEFAULT_RECEIVE_WINDOW: u32 = 1_250_000;
 
-/// Per-session byte limits, independent of the shared node's configuration.
+/// Receive limits and local-pipe capacity for a session.
+/// Network sends retain Iroh's endpoint default until its public API supports
+/// changing the send window on accepted connections.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Buffers {
     send: Option<usize>,
@@ -26,9 +28,6 @@ impl From<&omq_proto::Options> for Buffers {
 impl Buffers {
     pub(super) fn connect_options(self) -> ConnectOptions {
         let mut config = super::config::transport_config();
-        if let Some(size) = self.send {
-            config = config.send_window(size as u64);
-        }
         if let Some(size) = self.recv {
             let window = VarInt::from_u64(size as u64).unwrap_or(VarInt::MAX);
             config = config.receive_window(window).stream_receive_window(window);
@@ -37,9 +36,6 @@ impl Buffers {
     }
 
     pub(super) fn apply(self, connection: &Connection) {
-        if let Some(size) = self.send {
-            connection.set_send_window(size as u64);
-        }
         let size = self
             .recv
             .map_or(u64::from(DEFAULT_RECEIVE_WINDOW), |size| size as u64);

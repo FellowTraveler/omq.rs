@@ -156,8 +156,10 @@ by each bind/connect operation, including operations on an already active
 socket. A nonzero secret seed is required; setting an all-zero seed clears it.
 Key getters require exactly 32 bytes or at least 41 bytes of buffer capacity.
 
-Iroh maps `ZMQ_SNDBUF` and `ZMQ_RCVBUF` to per-session QUIC send and receive
-windows, without changing the shared node's UDP socket buffers. Outbound TLS
+Iroh maps `ZMQ_RCVBUF` to a per-session QUIC receive window. Network sends
+retain Iroh's endpoint-default send window: `ZMQ_SNDBUF` is stored but does not
+change it, because released Iroh does not expose an accepted-connection setter.
+Neither option changes the shared node's UDP socket buffers. Outbound TLS
 advertises the receive limit; inbound sessions receive credit after ALPN selects
 the service's settings. Same-node sessions use bounded directional byte pipes. Message-count
 limits remain controlled by `ZMQ_SNDHWM` and `ZMQ_RCVHWM`.

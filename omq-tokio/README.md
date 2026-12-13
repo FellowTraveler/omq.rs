@@ -102,7 +102,8 @@ stream and retains its bind/connect configuration.
 Inbound authenticators receive the verified peer key with mechanism `IROH`;
 see [`IrohOptions`](../omq-proto/src/options/iroh.rs) and the
 [C option reference](../omq-libzmq/doc/compatibility.md#iroh-options) for
-configuration, routing identities, and metadata.
+configuration, routing identities, and metadata. Network receive windows are
+configurable per session; send windows retain the released Iroh endpoint default.
 
 ## License
 

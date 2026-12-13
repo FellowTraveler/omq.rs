@@ -113,7 +113,7 @@ async fn receive_limited_client(
 }
 
 #[tokio::test]
-async fn quic_send_windows_are_independent_for_services_sharing_a_node() {
+async fn quic_sends_keep_endpoint_default_for_services_sharing_a_node() {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let registry = Arc::new(Registry::default());
         let mut first = buffered_listener(&registry, "small", 64);
@@ -133,7 +133,7 @@ async fn quic_send_windows_are_independent_for_services_sharing_a_node() {
         let mut config = options(103);
         config.connect_addr = Some(([127, 0, 0, 1], port).into());
         let client_node = registry.acquire(&config).unwrap();
-        for (listener, limit) in [(&mut first, 64), (&mut second, 257)] {
+        for listener in [&mut first, &mut second] {
             let omq_proto::Endpoint::Iroh(address) = &listener.endpoint else {
                 unreachable!()
             };
@@ -145,16 +145,16 @@ async fn quic_send_windows_are_independent_for_services_sharing_a_node() {
                 )
                 .await
                 .unwrap();
-            // One write poll precedes any ACK processing, so this observes the
-            // connection's send window rather than the application queue HWM.
-            assert_eq!(client.write(&[1; 1024]).await.unwrap(), 128);
+            // SNDBUF is deliberately not a network send-window override: both
+            // directions keep the released Iroh endpoint default.
+            assert_eq!(client.write(&[1; 1024]).await.unwrap(), 1024);
             let mut server = listener.accept().await.unwrap();
-            assert_eq!(server.write(&[2; 1024]).await.unwrap(), limit);
+            assert_eq!(server.write(&[2; 1024]).await.unwrap(), 1024);
             let mut received = [0; 1024];
-            server.read_exact(&mut received[..128]).await.unwrap();
-            assert_eq!(&received[..128], &[1; 128]);
-            client.read_exact(&mut received[..limit]).await.unwrap();
-            assert!(received[..limit].iter().all(|byte| *byte == 2));
+            server.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, [1; 1024]);
+            client.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, [2; 1024]);
             client.write_all(&[3; 1024]).await.unwrap();
             server.read_exact(&mut received).await.unwrap();
             assert_eq!(received, [3; 1024]);

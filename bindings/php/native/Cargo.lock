@@ -2279,7 +2279,3 @@ dependencies = [
  "cc",
  "pkg-config",
 ]
-
-[[patch.unused]]
-name = "iroh"
-version = "1.6.0"
