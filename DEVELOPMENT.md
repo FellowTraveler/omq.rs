@@ -11,6 +11,7 @@ change forwards `Connection::set_send_window` to noq; upstream licenses and
 `.cargo_vcs_info.json` are retained. Run Cargo from this checkout (including its
 binding subdirectories) so it loads the patch. Publishing Iroh-enabled crates
 requires this API upstream or the same patch in the consuming workspace.
+Iroh selects the AWS-LC TLS provider, which requires a native C toolchain.
 
 ```sh
 cargo build --workspace
