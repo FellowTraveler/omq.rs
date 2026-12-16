@@ -18,6 +18,9 @@ use crate::socket::OmqSocket;
 
 pub(crate) const ENDPOINT: &str = "inproc://zeromq.zap.01";
 const VERSION: &[u8] = b"1.0";
+#[cfg(feature = "iroh")]
+const IROH: omq_tokio::proto::MechanismName =
+    omq_tokio::proto::MechanismName::from_ascii_panic(b"IROH");
 const REQUEST_ID: &[u8] = b"1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +152,30 @@ impl ZapService {
         }
     }
 
+    #[cfg(feature = "iroh")]
+    pub(crate) fn authorize_iroh(
+        &self,
+        query: &ZapQuery<'_>,
+        timeout: Duration,
+        enforce: bool,
+    ) -> omq_tokio::AuthenticationResult {
+        let Ok(state) = self.state.lock() else {
+            return internal_error();
+        };
+        let bound = state
+            .handler
+            .as_ref()
+            .is_some_and(|handler| handler.socket.upgrade().is_some());
+        drop(state);
+        if bound {
+            self.authorize(query, timeout)
+        } else if enforce {
+            omq_tokio::AuthenticationResult::deny()
+        } else {
+            omq_tokio::AuthenticationResult::allow()
+        }
+    }
+
     /// Ask the bound ZAP handler to authorize one handshake, blocking the
     /// handshake task until it replies or `timeout` passes.
     pub(crate) fn authorize(
@@ -162,9 +189,17 @@ impl ZapService {
         };
 
         let route_id = self.next_route_id.fetch_add(1, Ordering::Relaxed);
+        #[cfg(feature = "iroh")]
+        let request = {
+            let mut request = request;
+            if query.peer.mechanism == IROH {
+                request[1] = Bytes::from(route_id.to_string());
+            }
+            request
+        };
         let exchange = Arc::new(Exchange {
             route_id,
-            request_id: Bytes::from_static(REQUEST_ID),
+            request_id: request[1].clone(),
             request,
             response: Mutex::new(None),
             response_ready: Condvar::new(),
@@ -449,13 +484,24 @@ fn build_request(
     identity: &[u8],
     peer: &omq_tokio::MechanismPeerInfo,
 ) -> Result<Vec<Bytes>, ()> {
-    validate_ascii_string(domain.as_bytes(), false)?;
+    #[cfg(not(feature = "iroh"))]
+    let allow_empty = false;
+    #[cfg(feature = "iroh")]
+    let allow_empty = peer.mechanism == IROH;
+    validate_ascii_string(domain.as_bytes(), allow_empty)?;
     // The address frame carries an IP address. A peer without one, such as
     // an IPC peer, gets an empty frame, as in libzmq.
     let address = address
         .parse::<IpAddr>()
         .map(|address| address.to_string())
         .unwrap_or_default();
+
+    #[cfg(feature = "iroh")]
+    let address = if peer.mechanism == IROH {
+        omq_tokio::proto::z85::encode(&peer.public_key).map_err(|_| ())?
+    } else {
+        address
+    };
 
     if identity.len() > 255 {
         return Err(());
@@ -479,6 +525,11 @@ fn build_request(
         }
         omq_tokio::proto::MechanismName::CURVE => (
             Bytes::from_static(b"CURVE"),
+            vec![Bytes::copy_from_slice(&peer.public_key)],
+        ),
+        #[cfg(feature = "iroh")]
+        IROH => (
+            Bytes::from_static(b"IROH"),
             vec![Bytes::copy_from_slice(&peer.public_key)],
         ),
         _ => return Err(()),

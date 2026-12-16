@@ -320,6 +320,7 @@ par run cargo test -p omq-libzmq --features quic
 par run cargo test -p omq-tokio  --features webtransport --test omq_webtransport_basic --test omq_quic_basic --lib
 par run cargo test -p omq-libzmq --features webtransport --test omq_libzmq_quic
 par run cargo test -p omq-tokio --features iroh --lib
+par run cargo test -p omq-libzmq --features iroh
 par run cargo test -p omq-tokio  --features plain --test omq_interop_pyzmq_plain
 par run cargo test -p omq-tokio  --features curve --test omq_interop_pyzmq_curve
 par_wait

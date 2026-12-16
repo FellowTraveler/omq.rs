@@ -89,3 +89,22 @@ async fn authenticated_direct_sink_reports_full_and_recovers_when_drained() {
     drop(receiver);
     assert!(sink.direct_has_space());
 }
+
+#[test]
+fn ordinary_metadata_check_skips_the_slot_until_activation() {
+    let (producer, _consumer) = yring::spsc(1);
+    let space = Arc::new(StateSignal::new());
+    let config = RecvSinkConfig::new(
+        RecvSink::Yring(YringSink {
+            producer,
+            signal: Box::new(|| {}),
+            space: space.clone(),
+        }),
+        Arc::new(|| {}),
+        space,
+        1,
+    );
+    assert!(config.authenticated_sink().is_none());
+    let _receiver = config.enable_authenticated().unwrap();
+    assert!(config.authenticated_sink().is_some());
+}

@@ -13,6 +13,7 @@ keywords = ["zeromq", "high-performance", "ffi", "libzmq", "c-api"]
 categories = ["network-programming", "api-bindings"]
 
 [features]
+iroh = ["omq-tokio/iroh", "dep:tracing-subscriber", "dep:zeroize"]
 # QUIC carriers are optional: they add Quinn and rustls/ring to the library.
 quic = ["omq-tokio/quic"]
 webtransport = ["quic", "omq-tokio/webtransport"]
@@ -25,6 +26,8 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 workspace = true
 
 [dependencies]
+zeroize = { version = "1.9.1", optional = true }
+tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter"] }
 omq-tokio = { path = "../omq-tokio", version = "0.44.0", features = ["plain", "curve", "lz4", "zstd", "ws"] }
 yring = "0.3.24"
 tokio = { version = "1.53.3", features = ["rt", "sync", "time"] }
@@ -41,6 +44,7 @@ windows = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
+tracing = "0.1"
 omq-tokio = { path = "../omq-tokio" }
 libc = "0.2.190"
 rcgen = "0.14.10"

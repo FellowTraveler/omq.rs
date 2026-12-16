@@ -38,6 +38,7 @@ pub extern "C" fn zmq_has(capability: *const libc::c_char) -> c_int {
         "ipc" | "inproc" | "tcp" | "udp" | "zmtp3" | "curve" | "plain" => 1,
         #[cfg(feature = "quic")]
         "quic" => 1,
+        "iroh" => c_int::from(cfg!(feature = "iroh")),
         #[cfg(feature = "webtransport")]
         "webtransport" => 1,
         _ => 0,

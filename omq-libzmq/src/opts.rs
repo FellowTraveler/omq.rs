@@ -19,6 +19,9 @@ use crate::socket::DEFAULT_HWM;
 #[cfg(feature = "quic")]
 mod quic;
 
+#[cfg(feature = "iroh")]
+pub(crate) mod iroh;
+
 mod codes;
 mod get;
 mod raw;
@@ -49,6 +52,8 @@ fn overlay(
 #[derive(Clone, Debug)]
 #[expect(clippy::struct_excessive_bools)]
 pub(crate) struct SocketOverlay {
+    #[cfg(feature = "iroh")]
+    pub iroh: omq_tokio::IrohOptions,
     /// `ZMQ_SNDHWM` as set; [`hwm_bound`] gives the bound it applies.
     pub send_hwm: Option<u32>,
     /// `ZMQ_RCVHWM` as set; [`hwm_bound`] gives the bound it applies.
@@ -362,6 +367,8 @@ impl QuicOverlay {
 impl Default for SocketOverlay {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "iroh")]
+            iroh: omq_tokio::IrohOptions::default(),
             send_hwm: None,
             recv_hwm: None,
             linger: LingerSetting::Unset,
@@ -505,6 +512,8 @@ impl SocketOverlay {
             backlog: u32::try_from(self.backlog).unwrap_or(DEFAULT_BACKLOG),
             recv_buffer_size: self.rcvbuf,
             mechanism: self.mechanism_setup(),
+            #[cfg(feature = "iroh")]
+            iroh: self.iroh.clone(),
             on_mute: self.on_mute,
             compression_level: self.compression.level,
             compression_dict: self.compression.dict.clone(),

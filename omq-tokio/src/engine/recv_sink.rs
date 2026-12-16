@@ -6,6 +6,7 @@
 //! consumers signal queue space and closure through `StateSignal`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use omq_proto::error::TrySendError;
 use omq_proto::message::Message;
@@ -141,6 +142,7 @@ impl std::fmt::Debug for AuthenticatedRecvSink {
 /// Only the peer owning the direct sink may trigger its replacement.
 /// Unadopted replacement consumers retain queued messages across churn.
 pub struct RecvSinkConfig {
+    authenticated: AtomicBool,
     slot: std::sync::Mutex<SinkSlot>,
     pending_consumer: std::sync::Mutex<Option<yring::Consumer<Message>>>,
     signal: Arc<dyn Fn() + Send + Sync>,
@@ -174,6 +176,7 @@ impl RecvSinkConfig {
             sink.space = Some(space.clone());
         }
         Self {
+            authenticated: AtomicBool::new(matches!(initial_sink, RecvSink::Authenticated(_))),
             slot: std::sync::Mutex::new(SinkSlot {
                 sink: Some(initial_sink),
                 owner_peer: None,
@@ -183,6 +186,24 @@ impl RecvSinkConfig {
             space,
             cap,
         }
+    }
+
+    /// Enable metadata delivery for future peers without replacing existing rings.
+    /// The caller must continue draining its ordinary rings after this transition.
+    /// Returns `None` when metadata delivery is already enabled.
+    pub fn enable_authenticated(&self) -> Option<AuthenticatedRecvReceiver> {
+        let mut slot = self.slot.lock().unwrap();
+        if matches!(slot.sink, Some(RecvSink::Authenticated(_))) {
+            return None;
+        }
+        let (mut sink, receiver) = RecvSink::authenticated(self.cap, self.signal.clone());
+        if let RecvSink::Authenticated(sink) = &mut sink {
+            sink.space = Some(self.space.clone());
+        }
+        slot.sink = Some(sink);
+        slot.owner_peer = None;
+        self.authenticated.store(true, Ordering::Release);
+        Some(receiver)
     }
 
     /// Refill an unowned sink if its previous replacement was adopted.
@@ -252,6 +273,9 @@ impl RecvSinkConfig {
     }
 
     pub(crate) fn authenticated_sink(&self) -> Option<RecvSink> {
+        if !self.authenticated.load(Ordering::Acquire) {
+            return None;
+        }
         let slot = self.slot.lock().unwrap();
         let RecvSink::Authenticated(sink) = slot.sink.as_ref()? else {
             return None;

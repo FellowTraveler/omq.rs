@@ -124,6 +124,19 @@ extern "C" {
 #define ZMQ_THREAD_NAME_PREFIX  9
 #define ZMQ_ZERO_COPY_RECV      10
 
+/* Experimental Iroh context diagnostic and option values. */
+#ifdef ZMQ_BUILD_DRAFT_API
+#define ZMQ_IROH_TRACING 1109
+#define ZMQ_IROH_DISCOVERY_NONE 0
+#define ZMQ_IROH_DISCOVERY_DNS 1
+#define ZMQ_IROH_DISCOVERY_MDNS 2
+#define ZMQ_IROH_DISCOVERY_DHT 4
+#define ZMQ_IROH_DISCOVERY_ALL 7
+#define ZMQ_IROH_RELAY_DISABLED 0
+#define ZMQ_IROH_RELAY_DEFAULT 1
+#define ZMQ_IROH_RELAY_CUSTOM 2
+#endif
+
 /*  Default value for ZMQ_MAX_SOCKETS.                                       */
 #define ZMQ_MAX_SOCKETS_DFLT    1023
 /*  Default value for ZMQ_IO_THREADS.                                        */
@@ -286,6 +299,19 @@ extern "C" {
 #define OMQ_QUIC_ALLOWED_ORIGINS    1017
 #define OMQ_QUIC_MAX_READY_PEERS    1018
 #define OMQ_QUIC_WEBTRANSPORT_PATH  1019
+/* Experimental IROH option numbers; not an upstream libzmq allocation. */
+#ifdef ZMQ_BUILD_DRAFT_API
+#define ZMQ_IROH_SECRETKEY 1100
+#define ZMQ_IROH_PUBLICKEY 1101
+#define ZMQ_IROH_DISCOVERY 1102
+#define ZMQ_IROH_RELAY_MODE 1103
+#define ZMQ_IROH_RELAY_URL 1104
+#define ZMQ_IROH_CONNECT_ADDR 1105
+#define ZMQ_IROH_CONNECT_RELAY 1106
+#define ZMQ_IROH_RANDOM_ROUTING_ID 1107
+#define ZMQ_IROH_HANDOVER 1108
+#endif
+
 #define OMQ_MAX_MESSAGE_PARTS       1020
 #define OMQ_MAX_PEER_SUBSCRIPTIONS  1021
 #define OMQ_ARENA_THRESHOLD         10001

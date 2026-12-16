@@ -30,6 +30,8 @@ pub(crate) struct OmqContext {
 
 /// Values set through `zmq_ctx_set` and `zmq_ctx_set_ext`.
 pub(crate) struct ContextOptions {
+    #[cfg(feature = "iroh")]
+    pub(crate) iroh: Mutex<omq_tokio::IrohOptions>,
     pub(crate) configured_io_threads: AtomicI32,
     pub(crate) max_sockets: AtomicI32,
     pub(crate) max_msg_size: AtomicI64,
@@ -43,6 +45,8 @@ impl Default for ContextOptions {
     /// libzmq defaults.
     fn default() -> Self {
         Self {
+            #[cfg(feature = "iroh")]
+            iroh: Mutex::new(omq_tokio::IrohOptions::default()),
             configured_io_threads: AtomicI32::new(1),
             max_sockets: AtomicI32::new(1023),
             max_msg_size: AtomicI64::new(-1),
@@ -448,6 +452,10 @@ const ZMQ_BLOCKY: c_int = 70;
 pub extern "C" fn zmq_ctx_set(ctx_ptr: *mut libc::c_void, option: c_int, value: c_int) -> c_int {
     // SAFETY: C callers pass null or a pointer from this API.
     let ctx = c_try!(unsafe { crate::handle::context(ctx_ptr) });
+    #[cfg(feature = "iroh")]
+    if c_try!(crate::opts::iroh::context::set_int(ctx, option, value)) {
+        return 0;
+    }
     match option {
         ZMQ_IO_THREADS => {
             if value < 0 || ctx.socket_count.load(Ordering::Acquire) != 0 || ctx.ctx.get().is_some()
@@ -499,6 +507,10 @@ pub extern "C" fn zmq_ctx_set(ctx_ptr: *mut libc::c_void, option: c_int, value: 
 pub extern "C" fn zmq_ctx_get(ctx_ptr: *mut libc::c_void, option: c_int) -> c_int {
     // SAFETY: C callers pass null or a pointer from this API.
     let ctx = c_try!(unsafe { crate::handle::context(ctx_ptr) });
+    #[cfg(feature = "iroh")]
+    if let Some(value) = c_try!(crate::opts::iroh::context::get_int(ctx, option)) {
+        return value;
+    }
     match option {
         ZMQ_IO_THREADS => ctx.options.configured_io_threads.load(Ordering::Acquire),
         ZMQ_MAX_SOCKETS | ZMQ_SOCKET_LIMIT => ctx.options.max_sockets.load(Ordering::Relaxed),
@@ -522,6 +534,16 @@ pub extern "C" fn zmq_ctx_set_ext(
 ) -> c_int {
     if ctx_ptr.is_null() {
         return crate::error::fail(libc::EFAULT);
+    }
+
+    #[cfg(feature = "iroh")]
+    if crate::opts::iroh::context::is_string(option) {
+        // SAFETY: the context handle comes from this C API.
+        let ctx = c_try!(unsafe { crate::handle::context(ctx_ptr) });
+        c_try!(crate::opts::iroh::context::set_string(
+            ctx, option, optval, optvallen
+        ));
+        return 0;
     }
 
     if option == ZMQ_THREAD_NAME_PREFIX {
@@ -573,6 +595,16 @@ pub extern "C" fn zmq_ctx_get_ext(
 ) -> c_int {
     if ctx_ptr.is_null() {
         return crate::error::fail(libc::EFAULT);
+    }
+
+    #[cfg(feature = "iroh")]
+    if crate::opts::iroh::context::is_string(option) {
+        // SAFETY: the context handle comes from this C API.
+        let ctx = c_try!(unsafe { crate::handle::context(ctx_ptr) });
+        c_try!(crate::opts::iroh::context::get_string(
+            ctx, option, optval, optvallen
+        ));
+        return 0;
     }
 
     if option == ZMQ_THREAD_NAME_PREFIX {

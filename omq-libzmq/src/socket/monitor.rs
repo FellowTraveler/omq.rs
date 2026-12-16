@@ -5,6 +5,9 @@ use crate::error::{ETERM, c_try, fail};
 use std::ffi::{CStr, c_int, c_void};
 use std::str::FromStr;
 
+#[cfg(all(test, feature = "iroh"))]
+mod tests;
+
 /// Start monitoring events on `sock`, publishing them as two-frame messages
 /// on an inproc PAIR socket bound to `addr`.
 ///
@@ -148,31 +151,80 @@ fn monitor_event_to_zmq(ev: &omq_tokio::MonitorEvent) -> Option<(u16, i32, Strin
         MonitorEvent::BindFailed { endpoint, failure } => {
             Some((0x0010, monitor_failure_errno(failure), endpoint.to_string()))
         }
-        MonitorEvent::AcceptFailed {
-            endpoint, failure, ..
-        } => Some((0x0040, monitor_failure_errno(failure), endpoint.to_string())),
         MonitorEvent::EndpointClosed { endpoint } => Some((0x0080, 0, endpoint.to_string())),
+        MonitorEvent::AcceptFailed {
+            endpoint,
+            peer_ident,
+            failure,
+        } => Some((
+            0x0040,
+            monitor_failure_errno(failure),
+            monitor_peer_endpoint(endpoint, peer_ident.as_ref()),
+        )),
         MonitorEvent::Listening { endpoint } => Some((0x0008, 0, endpoint.to_string())),
-        MonitorEvent::Accepted { endpoint, .. } => Some((0x0020, 0, endpoint.to_string())),
-        MonitorEvent::Connected { endpoint, .. } => Some((0x0001, 0, endpoint.to_string())),
+        MonitorEvent::Accepted {
+            endpoint,
+            peer_ident,
+            ..
+        } => Some((0x0020, 0, monitor_peer_endpoint(endpoint, Some(peer_ident)))),
+        MonitorEvent::Connected {
+            endpoint,
+            peer_ident,
+            ..
+        } => Some((0x0001, 0, monitor_peer_endpoint(endpoint, Some(peer_ident)))),
         MonitorEvent::ConnectDelayed { endpoint, .. } => Some((0x0002, 0, endpoint.to_string())),
-        MonitorEvent::HandshakeSucceeded { endpoint, .. } => {
-            Some((0x1000, 0, endpoint.to_string()))
-        }
+        MonitorEvent::HandshakeSucceeded { endpoint, peer } => Some((
+            0x1000,
+            0,
+            monitor_peer_endpoint(endpoint, peer.diagnostics.remote_address.as_ref()),
+        )),
         MonitorEvent::HandshakeFailed {
             endpoint,
+            peer_ident,
             auth_status,
             ..
         } => {
             let (event, value) = auth_status.map_or((0x2000, 0), |status| {
                 (0x4000, authentication_status_code(status))
             });
-            Some((event, value, endpoint.to_string()))
+            Some((
+                event,
+                value,
+                monitor_peer_endpoint(endpoint, Some(peer_ident)),
+            ))
         }
-        MonitorEvent::Disconnected { endpoint, .. } => Some((0x0200, 0, endpoint.to_string())),
+        MonitorEvent::Disconnected { endpoint, peer, .. } => Some((
+            0x0200,
+            0,
+            monitor_peer_endpoint(endpoint, peer.diagnostics.remote_address.as_ref()),
+        )),
         MonitorEvent::Closed => Some((0x0400, 0, String::new())),
         _ => None,
     }
+}
+
+const fn authentication_status_code(status: omq_tokio::AuthenticationStatus) -> i32 {
+    match status {
+        omq_tokio::AuthenticationStatus::Success => 200,
+        omq_tokio::AuthenticationStatus::TemporaryFailure => 300,
+        omq_tokio::AuthenticationStatus::Denied => 400,
+        _ => 500,
+    }
+}
+
+fn monitor_peer_endpoint(
+    endpoint: &omq_tokio::Endpoint,
+    peer: Option<&omq_tokio::PeerIdent>,
+) -> String {
+    #[cfg(feature = "iroh")]
+    if let (omq_tokio::Endpoint::Iroh(address), Some(peer @ omq_tokio::PeerIdent::Iroh(_))) =
+        (endpoint, peer)
+    {
+        return format!("iroh://{peer}/{}", address.service());
+    }
+    #[cfg(not(feature = "iroh"))]
+    let _ = peer;
+    endpoint.to_string()
 }
 
 fn monitor_frame(event_id: u16, value: i32, endpoint: &str) -> omq_tokio::Message {
@@ -199,16 +251,6 @@ fn monitor_failure_errno(failure: &omq_tokio::MonitorFailure) -> i32 {
         std::io::Error::from_raw_os_error,
     );
     crate::error::map_io_err(&error)
-}
-
-fn authentication_status_code(status: omq_tokio::AuthenticationStatus) -> i32 {
-    use omq_tokio::AuthenticationStatus;
-    match status {
-        AuthenticationStatus::Success => 200,
-        AuthenticationStatus::TemporaryFailure => 300,
-        AuthenticationStatus::Denied => 400,
-        _ => 500,
-    }
 }
 
 #[cfg(test)]

@@ -143,6 +143,8 @@ pub(crate) fn map_io_err(e: &std::io::Error) -> c_int {
 
     match e.kind() {
         std::io::ErrorKind::AddrInUse => EADDRINUSE,
+        std::io::ErrorKind::AddrNotAvailable => EADDRNOTAVAIL,
+        std::io::ErrorKind::NotFound => libc::ENOENT,
         std::io::ErrorKind::ConnectionRefused => ECONNREFUSED,
         std::io::ErrorKind::TimedOut => libc::ETIMEDOUT,
         std::io::ErrorKind::WouldBlock => libc::EAGAIN,

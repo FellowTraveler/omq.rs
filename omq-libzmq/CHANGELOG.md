@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Honor `ZMQ_ROUTER_HANDOVER`. Zero rejects duplicate identities. Positive values and the default allow handover only for the same principal.
 - Honor `ZMQ_PROBE_ROUTER`, including on compressed and shared-memory transports.
 
+### Added
+
+- Optional Iroh transport and experimental draft socket/context options,
+  including IROH ZAP credentials and authenticated message metadata.
+
 ## [0.18.0] - 2026-12-13
 
 ### Changed
