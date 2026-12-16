@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Stop retries on handshake failure when configured. Local admission pressure remains retryable.
 - Apply the configured handover policy to duplicate identities. The default still requires the same principal.
 - Send routing probes before application data using the endpoint options and transport encoder.
 
