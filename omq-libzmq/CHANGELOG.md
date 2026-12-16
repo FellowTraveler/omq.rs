@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Honor the handshake failure flag in `ZMQ_RECONNECT_STOP` and report terminal stops.
 - ZAP sockets now apply `ZMQ_RCVHWM` per peer, so total buffering grows with peer count. Receive rotates across peers instead of global arrival order. Metadata-capable inproc peers can deliver directly. Inproc still rejects authentication mechanisms.
 
+### Added
+
+- Optional Iroh transport and experimental draft socket/context options,
+  including IROH ZAP credentials and authenticated message metadata.
+
 ## [0.18.0] - 2026-12-13
 
 ### Changed

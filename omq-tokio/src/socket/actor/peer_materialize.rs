@@ -427,6 +427,7 @@ impl SocketDriver {
 
     /// Take the next peer or route ID. Peers and routes share one space.
     pub(super) fn alloc_id(&mut self) -> Option<u64> {
+        self.refresh_authenticated_sink();
         let id = self.next_peer_id;
         self.next_peer_id = id.checked_add(1)?;
         Some(id)

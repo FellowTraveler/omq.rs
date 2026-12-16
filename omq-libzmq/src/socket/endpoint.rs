@@ -76,6 +76,14 @@ unsafe fn parse_endpoint_args<'a>(
         return Err(libc::EINVAL);
     };
 
+    #[cfg(not(feature = "iroh"))]
+    if addr_str
+        .split_once("://")
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("iroh"))
+    {
+        return Err(crate::error::EPROTONOSUPPORT);
+    }
+
     let addr_str = addr_str.to_owned();
 
     // DART's buffer ownership API is currently native Rust only. Cargo
@@ -124,6 +132,8 @@ fn compression_options_for_endpoint(
     overlay: &SocketOverlay,
     endpoint: &Endpoint,
 ) -> Result<Option<omq_tokio::CompressionOptions>, c_int> {
+    #[cfg(feature = "iroh")]
+    validate_non_iroh_security(overlay, endpoint)?;
     if omq_tokio::CompressionKind::for_endpoint(endpoint).is_none() {
         return Ok(None);
     }
@@ -168,11 +178,24 @@ pub extern "C" fn zmq_bind(sock_ptr: *mut c_void, addr: *const libc::c_char) -> 
         endpoint = ipv6_rewrite_wildcard(endpoint);
     }
 
+    #[cfg(feature = "iroh")]
+    let iroh = c_try!(iroh_snapshot(sock, &ov, &endpoint));
     let compression = c_try!(compression_options_for_endpoint(&ov, &endpoint));
     drop(ov);
 
     let inner = c_try!(materialized(sock));
+    #[cfg(feature = "iroh")]
+    if iroh.is_some() {
+        c_try!(super::enable_iroh_metadata(sock));
+    }
     let resolved = c_try!(run_on_socket(sock, inner, move |s| async move {
+        #[cfg(feature = "iroh")]
+        if let Some(options) = iroh {
+            return s
+                .bind_with_iroh_options(endpoint, options)
+                .await
+                .map(|endpoint| Some(endpoint.to_string()));
+        }
         if let Some(compression) = compression {
             s.bind_with_compression_options(endpoint.clone(), compression)
                 .await?;
@@ -210,8 +233,22 @@ pub extern "C" fn zmq_connect(sock_ptr: *mut c_void, addr: *const libc::c_char) 
         c_try!(compression_options_for_endpoint(&overlay, &endpoint))
     };
 
+    #[cfg(feature = "iroh")]
+    let iroh = {
+        let overlay = c_try!(sock.overlay.lock().map_err(|_| ETERM));
+        c_try!(iroh_snapshot(sock, &overlay, &endpoint))
+    };
+
     let inner = c_try!(materialized(sock));
+    #[cfg(feature = "iroh")]
+    if iroh.is_some() {
+        c_try!(super::enable_iroh_metadata(sock));
+    }
     c_try!(run_on_socket(sock, inner, move |s| async move {
+        #[cfg(feature = "iroh")]
+        if let Some(options) = iroh {
+            return s.connect_with_iroh_options(endpoint, options).await;
+        }
         if let Some(compression) = compression {
             s.connect_with_compression_options(endpoint, compression)
                 .await
@@ -246,12 +283,18 @@ pub extern "C" fn zmq_unbind(sock_ptr: *mut c_void, addr: *const libc::c_char) -
         return 0;
     }
 
+    #[cfg(feature = "iroh")]
+    let endpoint = c_try!(normalize_iroh_unbind(sock, endpoint));
+
+    let is_iroh = endpoint.scheme() == "iroh";
     let Some(inner) = sock.inner.get() else {
-        return fail(ETERM);
+        return fail(if is_iroh { libc::ENOENT } else { ETERM });
     };
 
     c_try!(run_on_socket(sock, inner, move |s| async move {
-        s.unbind(endpoint).await
+        s.unbind(endpoint)
+            .await
+            .map_err(|error| endpoint_removal_error(error, is_iroh))
     }));
 
     0
@@ -261,13 +304,20 @@ pub extern "C" fn zmq_unbind(sock_ptr: *mut c_void, addr: *const libc::c_char) -
 #[unsafe(no_mangle)]
 pub extern "C" fn zmq_disconnect(sock_ptr: *mut c_void, addr: *const libc::c_char) -> c_int {
     let (sock, _addr_str, endpoint) = c_try!(unsafe { parse_endpoint_args(sock_ptr, addr) });
+    #[cfg(feature = "iroh")]
+    if matches!(&endpoint, Endpoint::Iroh(address) if address.public_key().is_none()) {
+        return fail(libc::EINVAL);
+    }
 
+    let is_iroh = endpoint.scheme() == "iroh";
     let Some(inner) = sock.inner.get() else {
-        return fail(ETERM);
+        return fail(if is_iroh { libc::ENOENT } else { ETERM });
     };
 
     c_try!(run_on_socket(sock, inner, move |s| async move {
-        s.disconnect(endpoint).await
+        s.disconnect(endpoint)
+            .await
+            .map_err(|error| endpoint_removal_error(error, is_iroh))
     }));
     // Atomic::try_update is unstable on MSRV 1.92.
     #[allow(deprecated)]
@@ -345,4 +395,82 @@ pub extern "C" fn zmq_leave(sock_ptr: *mut c_void, group: *const libc::c_char) -
     }));
 
     0
+}
+
+#[cfg(feature = "iroh")]
+fn iroh_snapshot(
+    sock: &OmqSocket,
+    overlay: &SocketOverlay,
+    endpoint: &Endpoint,
+) -> Result<Option<omq_tokio::Options>, c_int> {
+    if !matches!(endpoint, Endpoint::Iroh(_)) {
+        return Ok(None);
+    }
+    overlay.iroh.validate_endpoint().map_err(|_| libc::EINVAL)?;
+    let mut options = overlay.to_options();
+    let zap = Arc::clone(&sock.ctx.zap);
+    let domain = overlay.zap.domain.clone();
+    let enforce = overlay.zap.enforce;
+    let identity = overlay.identity.clone();
+    let timeout = overlay
+        .to_options()
+        .handshake_timeout
+        .unwrap_or(std::time::Duration::from_secs(30));
+    options.iroh.authenticator = Some(omq_tokio::Authenticator::new_with_result(move |peer| {
+        let query = crate::zap::ZapQuery {
+            domain: &domain,
+            address: "",
+            identity: &identity,
+            peer,
+        };
+        zap.authorize_iroh(&query, timeout, enforce)
+    }));
+    Ok(Some(options))
+}
+
+#[cfg(feature = "iroh")]
+fn normalize_iroh_unbind(sock: &OmqSocket, endpoint: Endpoint) -> Result<Endpoint, c_int> {
+    if let Endpoint::Iroh(address) = &endpoint
+        && address.public_key().is_none()
+    {
+        let overlay = sock.overlay.lock().map_err(|_| ETERM)?;
+        let key = overlay.iroh.public_key().map_err(|_| libc::EINVAL)?;
+        return omq_tokio::IrohAddress::new(Some(key), address.service())
+            .map(Endpoint::Iroh)
+            .map_err(|_| libc::EINVAL);
+    }
+    Ok(endpoint)
+}
+
+fn endpoint_removal_error(error: omq_tokio::Error, is_iroh: bool) -> omq_tokio::Error {
+    if is_iroh && matches!(error, omq_tokio::Error::Unroutable) {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Iroh endpoint is not registered",
+        )
+        .into()
+    } else {
+        error
+    }
+}
+
+#[cfg(feature = "iroh")]
+fn validate_non_iroh_security(overlay: &SocketOverlay, endpoint: &Endpoint) -> Result<(), c_int> {
+    use crate::opts::MechanismOverlay;
+    if matches!(endpoint, Endpoint::Iroh(_)) {
+        return Ok(());
+    }
+    let server = matches!(
+        overlay.mechanism,
+        MechanismOverlay::Null
+            | MechanismOverlay::PlainServer
+            | MechanismOverlay::CurveServer { .. }
+    );
+    if overlay.zap.domain.is_empty()
+        && ((overlay.zap.enforce && server)
+            || matches!(overlay.mechanism, MechanismOverlay::PlainServer))
+    {
+        return Err(libc::EINVAL);
+    }
+    Ok(())
 }

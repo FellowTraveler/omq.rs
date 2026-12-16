@@ -139,7 +139,7 @@ fn configure_zap_authentication(
             | MechanismOverlay::CurveServer { .. }
     );
 
-    if zap_enforce && zap_domain.is_empty() && server_mechanism {
+    if !cfg!(feature = "iroh") && zap_enforce && zap_domain.is_empty() && server_mechanism {
         return Err(libc::EINVAL);
     }
 
@@ -156,6 +156,12 @@ fn configure_zap_authentication(
     }
 
     if zap_domain.is_empty() {
+        #[cfg(feature = "iroh")]
+        if opts.iroh.public_key().is_ok() {
+            // Iroh authenticates through its bind snapshot. A later ordinary
+            // endpoint still checks the configured PLAIN/ZAP domain.
+            return Ok(false);
+        }
         return Err(libc::EINVAL);
     }
 
@@ -245,7 +251,7 @@ pub(crate) fn ensure_materialized(sock: &Arc<OmqSocket>) -> Result<(), c_int> {
     };
 
     let needs_zap = configure_zap_authentication(sock, &mut opts, zap)?;
-    opts.validate().map_err(|_| libc::EINVAL)?;
+    opts.validate_socket().map_err(|_| libc::EINVAL)?;
 
     // CAS guarantees exactly one thread wins the materialization race.
     if sock
@@ -296,9 +302,10 @@ pub(crate) fn ensure_materialized(sock: &Arc<OmqSocket>) -> Result<(), c_int> {
     Ok(())
 }
 
-/// Build the direct receive sink. ZAP sockets use bounded per-peer rings
-/// that retain authentication properties; other sockets use the SPSC yring.
-fn build_recv_sink(
+/// Build the direct receive sink. Metadata-capable sockets use bounded peer
+/// queues drained fairly, retaining authentication properties on each message.
+/// Other sockets use the SPSC yring.
+pub(super) fn build_recv_sink(
     sock: &Arc<OmqSocket>,
     cap: usize,
     needs_zap: bool,
@@ -385,4 +392,17 @@ async fn push_to_pump(
     {
         notify.signal_recv();
     }
+}
+
+/// Start retaining peer properties only when this socket adds Iroh. Existing
+/// ordinary peers keep their rings; the application drains both receive paths.
+#[cfg(feature = "iroh")]
+pub(crate) fn enable_iroh_metadata(sock: &Arc<OmqSocket>) -> Result<(), c_int> {
+    ensure_materialized(sock)?;
+    let config = sock.recv.sink_config.get().ok_or(ETERM)?;
+    if let Some(receiver) = config.enable_authenticated() {
+        // SAFETY: bind/connect and receive belong to the same application thread.
+        *unsafe { sock.recv.authenticated.get() } = Some(receiver);
+    }
+    Ok(())
 }

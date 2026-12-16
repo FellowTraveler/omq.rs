@@ -16,6 +16,8 @@ use crate::opts::{LingerSetting, SocketOverlay};
 
 mod endpoint;
 mod materialize;
+#[cfg(feature = "iroh")]
+pub(crate) use materialize::enable_iroh_metadata;
 mod monitor;
 mod state;
 
@@ -157,7 +159,16 @@ pub extern "C" fn zmq_socket(ctx_ptr: *mut c_void, type_int: c_int) -> *mut c_vo
 
     // Context-level ZMQ_IPV6 and ZMQ_BLOCKY seed the per-socket defaults;
     // non-blocky contexts default new sockets to zero linger like libzmq.
+    #[cfg(feature = "iroh")]
+    let iroh = if let Ok(options) = ctx.options.iroh.lock() {
+        options.clone()
+    } else {
+        set_errno(crate::error::ETERM);
+        return std::ptr::null_mut();
+    };
     let overlay = SocketOverlay {
+        #[cfg(feature = "iroh")]
+        iroh,
         ipv6: ctx.options.ipv6.load(Ordering::Acquire),
         linger: if ctx.options.blocky.load(Ordering::Acquire) {
             LingerSetting::Unset

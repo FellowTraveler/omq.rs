@@ -60,6 +60,11 @@ pub extern "C" fn zmq_setsockopt(
 }
 
 fn set_option(sock_arc: &Arc<OmqSocket>, option: c_int, optval: OptIn) -> Result<(), c_int> {
+    #[cfg(feature = "iroh")]
+    if super::iroh::set(sock_arc, option, optval)? {
+        return Ok(());
+    }
+
     #[cfg(feature = "quic")]
     if quic::set(sock_arc, option, optval)? {
         return Ok(());

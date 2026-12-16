@@ -185,6 +185,10 @@ share the drain. PEER, PULL, and GATHER can claim a lane with
 belongs to one connection generation. See the
 [receive backpressure contract](../DEVELOPMENT.md#receive-lane-backpressure).
 
+Ordinary C sockets use SPSC receive rings. Sockets retaining authentication
+metadata use bounded per-peer rings with batched capacity returns and fair
+receives; adding Iroh enables these lanes while preserving existing ring peers.
+
 Backpressure is per connection: a full lane stops reading from that
 connection only, then its transport buffers and the sender's queues fill while
 other peers keep flowing. PULL and GATHER bound each lane by `recv_hwm`

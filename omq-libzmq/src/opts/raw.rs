@@ -121,7 +121,7 @@ impl OptOut {
     }
 
     /// Available buffer size, after the null checks.
-    fn avail(self) -> Result<usize, c_int> {
+    pub(super) fn avail(self) -> Result<usize, c_int> {
         if self.ptr.is_null() || self.len.is_null() {
             return Err(libc::EFAULT);
         }
@@ -209,6 +209,8 @@ impl OptOut {
         if avail >= 41
             && let Ok(z85) = omq_tokio::proto::z85::encode(key)
         {
+            #[cfg(feature = "iroh")]
+            let z85 = zeroize::Zeroizing::new(z85);
             // SAFETY: ptr has at least 41 bytes available (checked above).
             unsafe {
                 std::ptr::copy_nonoverlapping(z85.as_ptr(), self.ptr.cast::<u8>(), 40);

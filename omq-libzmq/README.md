@@ -74,6 +74,14 @@ Build with `--features quic` for `quic://` endpoints;
 `zmq_has("quic")` reports availability. See
 [QUIC options](doc/compatibility.md#quic-options) for certificate and trust setup.
 
+## Iroh
+
+Build with `--features iroh` for `iroh://` endpoints; `zmq_has("iroh")`
+reports availability. Define `ZMQ_BUILD_DRAFT_API` before including `zmq.h`
+to expose the experimental option constants. Their numeric values are local
+OMQ allocations, not assignments by upstream libzmq. See
+[Iroh options](doc/compatibility.md#iroh-options) for keys, discovery, and ZAP.
+
 ## Prebuilt libraries
 
 GitHub releases of omq-libzmq carry the shared library for x86_64 and

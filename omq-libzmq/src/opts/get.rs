@@ -57,6 +57,11 @@ pub extern "C" fn zmq_getsockopt(
 }
 
 fn get_option(sock_arc: &Arc<OmqSocket>, option: c_int, out: OptOut) -> Result<(), c_int> {
+    #[cfg(feature = "iroh")]
+    if super::iroh::get(sock_arc, option, out)? {
+        return Ok(());
+    }
+
     #[cfg(feature = "quic")]
     if quic::get(sock_arc, option, out)? {
         return Ok(());
@@ -153,6 +158,10 @@ fn rcvmore(sock_arc: &OmqSocket) -> bool {
         sock_arc.ctx.zap.has_more(sock_arc.id)
     } else if crate::send_recv::authenticated_recv_configured(sock_arc) {
         crate::send_recv::authenticated_recv_has_more(sock_arc)
+            || sock_arc
+                .recv
+                .drain_nonempty
+                .load(std::sync::atomic::Ordering::Relaxed)
     } else {
         sock_arc
             .recv

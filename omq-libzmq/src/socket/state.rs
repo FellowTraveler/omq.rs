@@ -59,6 +59,7 @@ pub(crate) struct RecvState {
     pub consumers: LocalCell<Option<RecvConsumers>>,
     /// Dedicated receive queue for ZAP-authenticated sockets. Each item keeps
     /// the authenticated peer properties attached to its message.
+    pub prefer_authenticated: AtomicBool,
     pub authenticated: LocalCell<Option<omq_tokio::engine::AuthenticatedRecvReceiver>>,
     /// Remaining frames and properties from a partially received
     /// authenticated multipart message.
@@ -78,6 +79,7 @@ impl RecvState {
             drain_nonempty: AtomicBool::new(false),
             consumers: LocalCell::new(None),
             authenticated: LocalCell::new(None),
+            prefer_authenticated: AtomicBool::new(false),
             authenticated_drain: LocalCell::new(VecDeque::new()),
             space: OnceLock::new(),
             sink_config: OnceLock::new(),

@@ -57,11 +57,6 @@ pub(crate) fn try_recv_message(sock: &OmqSocket) -> Result<Option<omq_tokio::Mes
             .map(|message| message.map(omq_tokio::Message::multipart));
     }
 
-    if authenticated_recv_configured(sock) {
-        let item = try_recv_authenticated_message(sock)?;
-        return Ok(item.map(|item| item.0));
-    }
-
     if sock.recv.drain_nonempty.load(Ordering::Relaxed) {
         let Ok(mut drain) = sock.recv.drain.lock() else {
             return Err(ETERM);
@@ -74,6 +69,11 @@ pub(crate) fn try_recv_message(sock: &OmqSocket) -> Result<Option<omq_tokio::Mes
         }
 
         sock.recv.drain_nonempty.store(false, Ordering::Relaxed);
+    }
+
+    if authenticated_recv_configured(sock) {
+        let item = try_recv_authenticated_message(sock)?;
+        return Ok(item.map(|item| item.0));
     }
 
     // SAFETY: libzmq sockets are accessed by at most one application thread.
