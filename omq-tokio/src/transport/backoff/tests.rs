@@ -214,3 +214,25 @@ async fn disabled_and_refused_policies_stop_after_one_attempt() {
         assert_eq!(attempts.get(), 1);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn structured_authentication_rejection_stops_setup_retries() {
+    let result = dial_with_backoff_from(
+        || async {
+            Err::<(), _>(omq_proto::Error::AuthenticationFailed {
+                status: omq_proto::AuthenticationStatus::Denied,
+                reason: "denied".into(),
+            })
+        },
+        DialRetry {
+            policy: ReconnectPolicy::Fixed(Duration::from_millis(20)),
+            stop_conn_refused: false,
+            stop_handshake_failed: true,
+            attempt: 0,
+        },
+        &CancellationToken::new(),
+        |_, _| panic!("authentication denial was retried"),
+    )
+    .await;
+    assert!(matches!(result, Err(Canceled::StoppedHandshakeFailed(_))));
+}

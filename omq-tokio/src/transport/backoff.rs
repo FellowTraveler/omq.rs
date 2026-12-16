@@ -127,6 +127,7 @@ where
                         err,
                         omq_proto::Error::HandshakeFailed(_)
                             | omq_proto::Error::HandshakeRefused(_)
+                            | omq_proto::Error::AuthenticationFailed { .. }
                     )
                 {
                     return Err(Canceled::StoppedHandshakeFailed(err.to_string()));

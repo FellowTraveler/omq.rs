@@ -1384,3 +1384,47 @@ async fn routing_probes_use_the_transport_encoder() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn duplicate_inproc_identity_stops_the_rejected_connect_route() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let router = Socket::new(
+            SocketType::Router,
+            Options {
+                router_handover: omq_tokio::RouterHandover::Reject,
+                ..Options::default()
+                    .reconnect(ReconnectPolicy::Fixed(Duration::from_millis(20)))
+                    .reconnect_stop_handshake_failed(true)
+            },
+        );
+        let mut monitor = router.monitor();
+        let first = Socket::new(SocketType::Dealer, Options::default().identity("shared"));
+        let second = Socket::new(SocketType::Dealer, Options::default().identity("shared"));
+        let first_ep = first.bind("inproc://stop-first").await.unwrap();
+        let second_ep = second.bind("inproc://stop-second").await.unwrap();
+        router.connect(first_ep).await.unwrap();
+        router
+            .wait_connected(1, Duration::from_secs(2))
+            .await
+            .unwrap();
+        router.connect(second_ep.clone()).await.unwrap();
+        let mut failures = 0;
+        loop {
+            match monitor.recv().await.unwrap() {
+                MonitorEvent::HandshakeFailed { endpoint, .. } if endpoint == second_ep => {
+                    failures += 1;
+                }
+                MonitorEvent::ConnectStopped { endpoint, .. } if endpoint == second_ep => break,
+                _ => {}
+            }
+        }
+        assert_eq!(failures, 1);
+        router
+            .send(Message::multipart(["shared", "still-live"]))
+            .await
+            .unwrap();
+        assert_eq!(first.recv().await.unwrap(), Message::single("still-live"));
+    })
+    .await
+    .unwrap();
+}
