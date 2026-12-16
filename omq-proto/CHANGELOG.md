@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `RouterHandover` to control duplicate routing identities.
 - Expose `Options::probe_router` to request an initial empty routing probe.
 
+### Added
+
+- Optional Iroh endpoint syntax, identity, configuration and authenticated peer metadata.
+
 ## [0.46.0] - 2026-12-13
 
 ### Breaking
