@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ZAP sockets now apply `ZMQ_RCVHWM` per peer, so total buffering grows with peer count. Receive rotates across peers instead of global arrival order. Metadata-capable inproc peers can deliver directly. Inproc still rejects authentication mechanisms.
 - Honor `ZMQ_PROBE_ROUTER`, including on compressed and shared-memory transports.
 
 ## [0.18.0] - 2026-12-13
