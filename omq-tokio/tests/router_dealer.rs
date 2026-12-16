@@ -1298,22 +1298,6 @@ async fn routing_probes_precede_application_data_tcp() {
     }
 }
 
-#[tokio::test]
-#[cfg(any(feature = "lz4", feature = "zstd", target_os = "linux"))]
-async fn routing_probes_use_the_transport_encoder() {
-    #[cfg(feature = "lz4")]
-    probe_precedes_data("lz4+tcp://127.0.0.1:0", SocketType::Dealer, true).await;
-    #[cfg(feature = "zstd")]
-    probe_precedes_data("zstd+tcp://127.0.0.1:0", SocketType::Dealer, true).await;
-    #[cfg(target_os = "linux")]
-    probe_precedes_data(
-        &format!("shm://@omq-probe-{}", std::process::id()),
-        SocketType::Dealer,
-        true,
-    )
-    .await;
-}
-
 async fn check_handover_policy(policy: omq_tokio::RouterHandover) {
     use omq_tokio::RouterHandover;
     let router = Socket::new(
@@ -1383,4 +1367,20 @@ async fn router_handover_policy_controls_duplicate_inproc_identity() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+#[cfg(any(feature = "lz4", feature = "zstd", target_os = "linux"))]
+async fn routing_probes_use_the_transport_encoder() {
+    #[cfg(feature = "lz4")]
+    probe_precedes_data("lz4+tcp://127.0.0.1:0", SocketType::Dealer, true).await;
+    #[cfg(feature = "zstd")]
+    probe_precedes_data("zstd+tcp://127.0.0.1:0", SocketType::Dealer, true).await;
+    #[cfg(target_os = "linux")]
+    probe_precedes_data(
+        &format!("shm://@omq-probe-{}", std::process::id()),
+        SocketType::Dealer,
+        true,
+    )
+    .await;
 }

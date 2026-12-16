@@ -7,10 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- Add `Error::AuthenticationFailed` and an optional `auth_status` field to `MonitorEvent::HandshakeFailed`. Update exhaustive error matches and event patterns.
+
 ### Changed
 
-- Expose `Options::probe_router` to request an initial empty routing probe.
 - Add `RouterHandover` to control duplicate routing identities.
+- Expose `Options::probe_router` to request an initial empty routing probe.
 
 ## [0.46.0] - 2026-12-13
 
