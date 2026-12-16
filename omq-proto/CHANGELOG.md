@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Add an option to stop reconnecting after a handshake failure.
 - Expose `Options::probe_router` to request an initial empty routing probe.
 
 ## [0.46.0] - 2026-12-13
