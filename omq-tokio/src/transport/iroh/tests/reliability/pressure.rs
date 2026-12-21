@@ -146,3 +146,55 @@ async fn fill_peer(
     }
     panic!("a stalled peer must exert bounded backpressure");
 }
+
+#[tokio::test]
+async fn sibling_progress_after_alpn() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let registry = Arc::new(Registry::default());
+        let opts = Options {
+            iroh: options(130),
+            max_pending_handshakes: 128,
+            handshake_timeout: Some(Duration::from_secs(60)),
+            ..Default::default()
+        };
+        let limit = opts.max_pending_handshakes;
+        let node = registry.acquire(&opts.iroh).unwrap();
+        let paused = typed_socket(registry.clone(), opts.clone(), SocketType::Pull);
+        let sibling = typed_socket(registry.clone(), opts, SocketType::Pull);
+        let Endpoint::Iroh(first) = paused.bind("iroh://*/paused").await.unwrap() else {
+            unreachable!()
+        };
+        let second = sibling.bind("iroh://*/sibling").await.unwrap();
+        let opts = direct_options(&node, 131).await;
+        let client = registry.acquire(&opts.iroh).unwrap();
+        // Negotiate ALPN without writing the first byte of any stream.
+        let mut held = Vec::with_capacity(limit);
+        for _ in 0..limit {
+            held.push(client.connect(&first, &opts.iroh).await.unwrap());
+        }
+        // Wait for the server's reservations, not just client-side TLS completion.
+        while node.services.lock()[&first.alpn()].sender.capacity() != 0 {
+            tokio::task::yield_now().await;
+        }
+
+        let sender = typed_socket(registry.clone(), opts, SocketType::Push);
+        sender.connect(second).await.unwrap();
+        sender.send(payload(1)).await.unwrap();
+        assert_eq!(sibling.recv().await.unwrap(), payload(1));
+        assert_eq!(node.services.lock()[&first.alpn()].sender.capacity(), 0);
+        drop(held);
+        sender.send(payload(2)).await.unwrap();
+        assert_eq!(sibling.recv().await.unwrap(), payload(2));
+
+        sender.close().await.unwrap();
+        sibling.close().await.unwrap();
+        paused.close().await.unwrap();
+        drop(client);
+        drop(node);
+        if let Some(closing) = registry.shutdown() {
+            closing.await;
+        }
+    })
+    .await
+    .unwrap();
+}
